@@ -154,24 +154,28 @@ export const COURIERS = ["DHL Express", "FedEx", "UPS", "Aramex", "Blue Dart", "
 /* -------------------------------------------------------------------------- */
 
 export const GARMENT_TYPES = [
-  { key: "tshirt", label: "T-Shirt", sam: 14 },
-  { key: "polo", label: "Polo Shirt", sam: 24 },
-  { key: "tank", label: "Tank / Vest", sam: 10 },
-  { key: "sweatshirt", label: "Sweatshirt", sam: 26 },
-  { key: "hoodie", label: "Hoodie", sam: 32 },
-  { key: "joggers", label: "Joggers", sam: 22 },
-  { key: "shorts", label: "Shorts", sam: 14 },
-  { key: "leggings", label: "Leggings", sam: 12 },
-  { key: "dress", label: "Dress", sam: 28 },
-  { key: "nightwear", label: "Nightwear Set", sam: 34 },
-  { key: "kids_set", label: "Kids Set", sam: 30 },
-  { key: "jacket", label: "Jacket", sam: 45 },
-  { key: "other", label: "Other", sam: 20 },
+  { key: "tshirt", label: "T-Shirt", sam: 45 },
+  { key: "polo", label: "Polo Shirt", sam: 75 },
+  { key: "tank", label: "Tank / Vest", sam: 35 },
+  { key: "sweatshirt", label: "Sweatshirt", sam: 80 },
+  { key: "hoodie", label: "Hoodie", sam: 100 },
+  { key: "joggers", label: "Joggers", sam: 70 },
+  { key: "shorts", label: "Shorts", sam: 45 },
+  { key: "leggings", label: "Leggings", sam: 40 },
+  { key: "dress", label: "Dress", sam: 85 },
+  { key: "nightwear", label: "Nightwear Set", sam: 100 },
+  { key: "kids_set", label: "Kids Set", sam: 90 },
+  { key: "jacket", label: "Jacket", sam: 140 },
+  { key: "other", label: "Other", sam: 60 },
 ] as const;
 export type GarmentTypeKey = (typeof GARMENT_TYPES)[number]["key"];
 export const GARMENT_TYPE_KEYS = GARMENT_TYPES.map((g) => g.key) as [GarmentTypeKey, ...GarmentTypeKey[]];
 export const GARMENT_LABEL = Object.fromEntries(GARMENT_TYPES.map((g) => [g.key, g.label])) as Record<GarmentTypeKey, string>;
-/** Sample-room standard minutes for one tailor making the whole garment. */
+/**
+ * Sample-room standard minutes for one tailor making one complete sample piece
+ * (single-piece work with machine changes: roughly 3-4x a bulk-line SAM).
+ * The default for new samples; editable on each sample.
+ */
 export const GARMENT_SAM = Object.fromEntries(GARMENT_TYPES.map((g) => [g.key, g.sam])) as Record<GarmentTypeKey, number>;
 
 export const CURRENCIES = ["USD", "EUR", "GBP", "INR"] as const;

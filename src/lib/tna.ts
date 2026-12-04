@@ -1,7 +1,7 @@
 // Time & Action engine for sample stages. Pure and deterministic: the caller
 // passes `today` ("YYYY-MM-DD", factory-local), so the same maths runs on the
 // server and in Client Components.
-import { diffDays } from "@/lib/format";
+import { addWorkingDays, dateToISO, diffDays, nextWorkingDay } from "@/lib/format";
 import type { DepartmentKey, StageStatus, Tone } from "@/lib/domain";
 
 export type StageLike = {
@@ -48,13 +48,15 @@ export type StageInsight = {
   dueInDays: number;
   plannedDays: number;
   actualDays: number | null;
+  /** Completed stages: actual duration − planned duration (the department's own slip). */
+  overrunDays: number;
 };
 
 export function analyzeStage(stage: StageLike, today: string): StageInsight {
   const plannedDays = Math.max(1, diffDays(stage.plannedStart, stage.plannedEnd) + 1);
   const dueInDays = diffDays(today, stage.plannedEnd);
 
-  if (stage.status === "skipped") return { health: "skipped", delayDays: 0, dueInDays, plannedDays, actualDays: null };
+  if (stage.status === "skipped") return { health: "skipped", delayDays: 0, dueInDays, plannedDays, actualDays: null, overrunDays: 0 };
 
   if (stage.status === "completed") {
     const end = stage.actualEnd ?? stage.plannedEnd;
@@ -62,25 +64,28 @@ export function analyzeStage(stage: StageLike, today: string): StageInsight {
     const delayDays = diffDays(stage.plannedEnd, end);
     const actualDays = Math.max(1, diffDays(start, end) + 1);
     const health: StageHealth = delayDays > 0 ? "done_late" : delayDays < 0 ? "done_early" : "done_on_time";
-    return { health, delayDays, dueInDays: 0, plannedDays, actualDays };
+    return { health, delayDays, dueInDays: 0, plannedDays, actualDays, overrunDays: actualDays - plannedDays };
   }
 
   const overdue = Math.max(0, -dueInDays);
-  if (stage.status === "on_hold") return { health: "on_hold", delayDays: overdue, dueInDays, plannedDays, actualDays: null };
-  if (overdue > 0) return { health: "overdue", delayDays: overdue, dueInDays, plannedDays, actualDays: null };
-  if (dueInDays === 0) return { health: "due_today", delayDays: 0, dueInDays, plannedDays, actualDays: null };
-  if (stage.status === "in_progress") return { health: "in_progress", delayDays: 0, dueInDays, plannedDays, actualDays: null };
+  const open = { dueInDays, plannedDays, actualDays: null, overrunDays: 0 };
+  if (stage.status === "on_hold") return { health: "on_hold", delayDays: overdue, ...open };
+  if (overdue > 0) return { health: "overdue", delayDays: overdue, ...open };
+  if (dueInDays === 0) return { health: "due_today", delayDays: 0, ...open };
+  if (stage.status === "in_progress") return { health: "in_progress", delayDays: 0, ...open };
   const startsIn = diffDays(today, stage.plannedStart);
-  return { health: startsIn <= 0 ? "ready" : "upcoming", delayDays: 0, dueInDays, plannedDays, actualDays: null };
+  return { health: startsIn <= 0 ? "ready" : "upcoming", delayDays: 0, ...open };
 }
 
 export function isStageClosed(status: StageStatus): boolean {
   return status === "completed" || status === "skipped";
 }
 
+type Projected = { projectedStart: string; projectedEnd: string };
+
 export type SampleInsight<S extends StageLike> = {
-  stages: Array<S & StageInsight>;
-  current: (S & StageInsight) | null;
+  stages: Array<S & StageInsight & Projected>;
+  current: (S & StageInsight & Projected) | null;
   currentIndex: number;
   progress: number; // 0..1
   completedCount: number;
@@ -93,10 +98,46 @@ export type SampleInsight<S extends StageLike> = {
   lateCompleted: number;
   plannedDispatch: string | null;
   actualDispatch: string | null;
+  /** Expected dispatch if the remaining stages take their planned time from today. */
+  projectedDispatch: string | null;
+  /** projectedDispatch − plannedDispatch (positive = the sample will reach the buyer late). */
+  projectedSlipDays: number;
 };
 
-export function analyzeStages<S extends StageLike>(stages: S[], today: string): SampleInsight<S> {
-  const enriched = stages.map((s) => ({ ...s, ...analyzeStage(s, today) }));
+/**
+ * Rolls the plan forward from what has actually happened: each open stage starts
+ * no earlier than its plan, the day after the previous stage ends, or today, and
+ * keeps its planned duration. Completed stages keep their actual dates.
+ */
+function project<S extends StageLike>(stages: Array<S & StageInsight>, today: string, weeklyOff: number | null): Array<S & StageInsight & Projected> {
+  let cursor: string | null = null; // last end date
+  return stages.map((s) => {
+    if (s.status === "completed") {
+      const end = s.actualEnd ?? s.plannedEnd;
+      cursor = end;
+      return { ...s, projectedStart: s.actualStart ?? end, projectedEnd: end };
+    }
+    if (s.status === "skipped") return { ...s, projectedStart: cursor ?? s.plannedStart, projectedEnd: cursor ?? s.plannedStart };
+
+    let start = s.status === "in_progress" || s.status === "on_hold" ? (s.actualStart ?? s.plannedStart) : s.plannedStart;
+    if (s.status === "pending") {
+      const afterPrev: string | null = cursor ? dateToISO(addWorkingDays(cursor, 1, weeklyOff)) : null;
+      if (afterPrev && afterPrev > start) start = afterPrev;
+      if (today > start) start = dateToISO(nextWorkingDay(today, weeklyOff));
+    }
+    let end = dateToISO(addWorkingDays(start, Math.max(0, s.plannedDays - 1), weeklyOff));
+    if (end < today) end = today; // an open stage cannot finish in the past
+    cursor = end;
+    return { ...s, projectedStart: start, projectedEnd: end };
+  });
+}
+
+export function analyzeStages<S extends StageLike>(stages: S[], today: string, weeklyOff: number | null = 0): SampleInsight<S> {
+  const enriched = project(
+    stages.map((s) => ({ ...s, ...analyzeStage(s, today) })),
+    today,
+    weeklyOff,
+  );
   const currentIndex = enriched.findIndex((s) => !isStageClosed(s.status));
   const current = currentIndex >= 0 ? enriched[currentIndex]! : null;
   const closed = enriched.filter((s) => isStageClosed(s.status));
@@ -115,5 +156,7 @@ export function analyzeStages<S extends StageLike>(stages: S[], today: string): 
     lateCompleted: completed.filter((s) => s.delayDays > 0).length,
     plannedDispatch: dispatch?.plannedEnd ?? null,
     actualDispatch: dispatch?.status === "completed" ? (dispatch.actualEnd ?? dispatch.plannedEnd) : null,
+    projectedDispatch: dispatch?.projectedEnd ?? null,
+    projectedSlipDays: dispatch ? diffDays(dispatch.plannedEnd, dispatch.projectedEnd) : 0,
   };
 }

@@ -1,101 +1,84 @@
-# Sample Tracker
+# UK Textiles · Sample Tracker
 
-Track product / garment samples from request to approval: who's working on what, what's due, what's late, what was dispatched and how, with a full history of every status change.
+Sample development, sample-room production and sample-to-bulk conversion tracking for a Tiruppur knitwear exporter.
 
-**Stack:** Next.js 16 (App Router, Cache Components) · TypeScript · Tailwind CSS v4 · MongoDB (Mongoose) on Railway · deployed on Vercel.
+**Stack:** Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS v4 · MongoDB (Mongoose) on Railway · Recharts · Motion · deployed on Vercel.
 
-## Features
+## What it does
 
-- **Auth:** email + password, httpOnly JWT session cookie, bcrypt hashing. The first account becomes **admin**.
-- **Dashboard:** open / overdue / awaiting feedback / approved counts, overdue list, due-this-week list, status and type breakdowns, recent activity.
-- **Samples:** create, edit and delete; auto codes (`SMP-00001`); type, priority, quantity, colour, size, buyer, style no., due date, assignee, courier, tracking number and notes.
-- **Status workflow:** Requested → In Progress → Ready → Dispatched → Approved / Rejected / Revision Needed / Cancelled, each with an optional comment, logged in a timeline.
-- **List view:** search, filter by status / type / priority, tabs (All, Open, Overdue, Assigned to me), pagination, **CSV export** of the current filter.
-- **Team (admin):** change roles, enable / disable accounts.
-- **`/api/health`:** checks the MongoDB connection (handy after deploying).
+The app follows the Tiruppur sampling flow end to end: **buyer → style / enquiry → samples → stages → courier → buyer feedback → bulk PO**.
+
+| Area | Highlights |
+| --- | --- |
+| **Samples & TNA** | Each sample type (proto, fit, size set, salesman, photo, PP, TOP, counter) is planned on working days from the admin-editable stage route. The default route is tech pack → pattern → yarn → knitting → dyeing / lab dip → compacting → cutting → printing / embroidery → stitching → checking → ironing / packing → courier dispatch → buyer feedback. Every stage records a planned and actual start and end, a status, and delay or overrun. Projected dispatch is rolled forward from what really happened. |
+| **Sample locator** | A live board showing which department holds each open sample, plus a "With buyer" column. |
+| **Work queues** | Each department role (pattern, fabric, cutting, embellishment, QC, finishing, dispatch) gets its own queue: overdue, in progress, ready, on hold and coming this week. Stages are started and completed in one click, with the date. |
+| **Dispatch & feedback** | Dispatch records the courier and AWB. Feedback is approved, revision or rejected; revision plans the next round with the same route. |
+| **45-day conversion** | Dispatching a sample marked *final* starts the bulk-conversion clock. Each style then shows one of: awaiting PO, not converted (45 days or more), converted on time, converted late, or lost. Rates are tracked per buyer. |
+| **Sample room** | Tailors, a daily production log (attendance, hours, overtime, pieces per sample) and a performance view. Efficiency is earned SAM minutes ÷ available minutes. Coverage is output value ÷ day wage, with a verdict of profit, marginal or loss. Wages are allocated to samples as stitching labour cost. |
+| **Costs** | Material, processing, trims, embellishment and courier costs per sample, plus allocated stitching labour and charges recovered from the buyer. |
+| **MD portal** | Executive overview, pipeline and delays (department attribution, planned vs actual durations), production and costs, conversion analytics, and the buyer portfolio. |
+| **Admin portal** | Users and roles, workflow stage editor, settings (conversion window, workday hours, ₹ per SAM minute, weekly off, feedback wait), activity log, and demo data load / remove. |
+
+### Roles
+
+| Role | Home | Can |
+| --- | --- | --- |
+| Administrator (from `.env`) | `/admin` | Everything; manages users, workflow and settings |
+| Managing Director | `/md` | Read-only executive dashboards and drill-downs |
+| Merchandiser | `/merchandising` | Buyers, styles, sample planning, dispatch, feedback, bulk POs |
+| Sample Room In-charge | `/sample-room` | Tailors, daily production, stitching stage |
+| Pattern Master, Fabric Coordinator, Cutting Master, Print & Embroidery, QC Inspector, Finishing Supervisor, Dispatch Coordinator | `/my-work` | Start / complete / hold their own department's stages |
+
+## Environment variables
+
+| Key | Purpose |
+| --- | --- |
+| `MONGODB_URI` | Railway **public** Mongo URL (`…proxy.rlwy.net:PORT/?authSource=admin`) |
+| `MONGODB_DB` | Database name, e.g. `ukt-sample-tracker` |
+| `SESSION_SECRET` | 32+ random characters for the session cookie |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_NAME` | The default administrator. The password is checked against the env value and never stored. |
+| `NEXT_PUBLIC_FACTORY_TIMEZONE` | Factory time zone, default `Asia/Kolkata` |
+
+Copy `.env.example` to `.env.local` for local work. On Vercel, add the same keys under *Project → Settings → Environment Variables*.
+
+## Running locally
+
+```bash
+npm install
+npm run dev        # http://localhost:3000, sign in with ADMIN_USERNAME / ADMIN_PASSWORD
+```
+
+On a fresh database, sign in as the admin and go to **Control Center → Load demo data** to explore with realistic fictional buyers, samples, tailors and production logs. It also creates one demo sign-in per role (`demo.md`, `demo.merch1`, `demo.sampleroom`, `demo.qc`, …); their shared password is shown on the Control Center while demo data exists. Every demo record is flagged and removed with **Remove demo data**. Remove it before going live.
+
+Sample-room output is valued with each sample's **SAM**, the standard minutes for one tailor to make one complete sample piece. New samples default to the garment type's value in `src/lib/domain.ts` (for example, T-shirt 45, hoodie 100). These are about 3–4 times a bulk-line SAM, because sample pieces are made one at a time with machine changes. Edit the SAM on a sample if your room's times differ.
 
 ## Project structure
 
 ```
 src/
-  proxy.ts                  # optimistic auth redirect (cookie only), formerly middleware
-  actions/                  # Server Actions: auth, samples, users
+  proxy.ts                     optimistic auth + role routing (cookie only)
   app/
-    (auth)/login, register  # public pages
-    (app)/dashboard, samples, samples/new, samples/[id], samples/[id]/edit, users
-    api/health              # DB health check
-    api/samples/export      # CSV download
-    api/auth/signout        # clears stale session cookies
-  components/               # UI (Tailwind) + client components (forms, filters, nav)
+    (auth)/login               sign-in
+    (app)/                     signed-in area (shell + branded loader)
+      admin/ md/ merchandising/ sample-room/ my-work/
+      buyers/ orders/ samples/ tracker/ conversion/ account/
+    actions/                   Server Actions (each re-checks permissions)
+    api/health                 MongoDB connectivity check
+  components/
+    brand/                     UKT monogram, wordmark, animated loader
+    ui/                        design system (cards, tiles, forms, dialogs, filters, motion)
+    charts/                    Recharts kit + validated colour palette
+    samples/ orders/ forms/ shell/ md/ sample-room/ admin/
   lib/
-    db.ts                   # cached Mongoose connection (serverless safe)
-    models/                 # User, Sample, Counter
-    dal.ts                  # getCurrentUser / requireUser / requireAdmin
-    samples.ts              # queries -> plain DTOs
-    validations.ts          # Zod schemas
-    constants.ts            # statuses, sample types, priorities (edit to fit your workflow)
+    domain.ts roles.ts         vocabulary, stage route defaults, permissions, navigation
+    tna.ts planning.ts         stage health, projections, planning, conversion buckets (pure)
+    production.ts              SAM efficiency, wage coverage, labour allocation (pure)
+    models/                    Mongoose schemas
+    server/                    data loaders, auth, settings, analytics, demo data
+    dal.ts session.ts jwt.ts   Data Access Layer and sessions
 ```
 
-## 1. Create the database on Railway
+## Health check
 
-1. In [Railway](https://railway.com), click **New Project → Deploy MongoDB** (or **+ Create → Database → MongoDB** in an existing project).
-2. Open the MongoDB service → **Variables** and copy **`MONGO_PUBLIC_URL`**. It looks like
-   `mongodb://mongo:<password>@<something>.proxy.rlwy.net:<port>`.
-   - Use the **public** URL. `mongodb.railway.internal` only works for services running inside Railway, so Vercel can't reach it.
-3. Add `/?authSource=admin` to the end, giving
-   `mongodb://mongo:<password>@<something>.proxy.rlwy.net:<port>/?authSource=admin`.
-
-The database (`MONGODB_DB`, default `sample-tracker`) and its collections are created automatically on first use.
-
-## 2. Run locally
-
-```bash
-npm install
-# edit .env.local and paste your Railway URL into MONGODB_URI
-npm run dev
-```
-
-Open http://localhost:3000, create the first account (it becomes the admin), then check http://localhost:3000/api/health.
-
-### Environment variables
-
-| Variable | Required | Description |
-| --- | --- | --- |
-| `MONGODB_URI` | yes | Railway `MONGO_PUBLIC_URL` + `/?authSource=admin` |
-| `MONGODB_DB` | no | Database name (default `sample-tracker`) |
-| `SESSION_SECRET` | yes | 32+ random chars: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
-| `ALLOW_REGISTRATION` | no | `true` (default) lets anyone sign up at `/register`; set `false` once your team has joined. Registration always works while the database has no users. |
-| `APP_TIMEZONE` | no | IANA zone for displayed times, e.g. `Europe/London`, `Asia/Karachi` (default `UTC`) |
-
-`.env.local` holds your local values and is git-ignored. `.env.example` is the committed template.
-
-## 3. Deploy to Vercel
-
-1. Push the project to GitHub, GitLab or Bitbucket:
-   ```bash
-   git init && git add . && git commit -m "Initial commit"
-   git remote add origin <your-repo-url> && git push -u origin main
-   ```
-2. In Vercel, **Add New → Project**, import the repo. The framework is detected as Next.js, so there's nothing to change.
-3. Under **Environment Variables** add `MONGODB_URI`, `SESSION_SECRET` (generate a **new** one for production), and optionally `MONGODB_DB`, `ALLOW_REGISTRATION` and `APP_TIMEZONE`.
-4. Click **Deploy**, then visit `https://<your-app>.vercel.app/api/health`. It should return `"database": "connected"`.
-
-**Tips**
-
-- **Latency:** put the Vercel functions in the same region as the Railway database (Vercel → Project → Settings → Functions → Region). For example, Railway US East pairs with Vercel `iad1`, and Railway EU West (Amsterdam) pairs with `ams1` or `fra1`.
-- **Connection limits:** Railway's TCP proxy works fine with Vercel. The app reuses one connection pool per function instance and calls `attachDatabasePool` so idle connections close cleanly on Fluid compute.
-- After changing environment variables in Vercel, **redeploy** for them to take effect.
-
-## Scripts
-
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Start dev server |
-| `npm run build` | Production build |
-| `npm start` | Run the production build |
-| `npm run lint` | ESLint |
-
-## Customising
-
-- **Sample types, statuses, priorities:** `src/lib/constants.ts`. `OPEN_STATUSES` controls what counts towards "overdue".
-- **Sample fields:** `src/lib/models/sample.ts` (schema), `src/lib/validations.ts` (form validation), `src/components/samples/sample-form.tsx` (form UI).
+`GET /api/health` reports whether the app can reach MongoDB.
