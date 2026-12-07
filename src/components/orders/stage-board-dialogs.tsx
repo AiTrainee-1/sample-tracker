@@ -10,6 +10,7 @@ import { FileList } from "@/components/files/file-list";
 import { ActionButton, Dialog, useDialog } from "@/components/ui/dialog";
 import { ActionForm, Field, FormMessage, SubmitButton, TextField, TextareaField, controlClass, useFormCtx } from "@/components/ui/form";
 import { buttonStyles, type ButtonSize } from "@/components/ui/primitives";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { addDaysISO, cn, diffDays, formatDate, formatDateTime } from "@/lib/format";
 import { nextStageKey } from "@/lib/stages";
 import type { FileView, OrderView, StageView } from "@/lib/types";
@@ -109,15 +110,19 @@ function DoneForm({ order, stage, today }: Ctx) {
           <label htmlFor="forwardTo" className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-ink-700">
             <Forward className="size-4 text-brand" /> Forward to next stage
           </label>
-          <select id="forwardTo" name="forwardTo" value={forwardTo} onChange={(e) => setForwardTo(e.target.value)} className={controlClass(false, "h-10 cursor-pointer")}>
-            {open.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.number}. {s.name}
-                {s.key === suggested ? " (next)" : ""}
-                {s.status === "in_progress" ? " · already started" : ""}
-              </option>
-            ))}
-          </select>
+          <input type="hidden" name="forwardTo" value={forwardTo} />
+          <SelectMenu
+            id="forwardTo"
+            label="Forward to next stage"
+            placeholder="Choose the next stage"
+            value={forwardTo}
+            onChange={setForwardTo}
+            options={open.map((s) => ({
+              value: s.key,
+              label: `${s.number}. ${s.name}`,
+              hint: [s.key === suggested ? "Next in the plan" : "", s.status === "in_progress" ? "Already started" : ""].filter(Boolean).join(" · ") || undefined,
+            }))}
+          />
           <p className="mt-1.5 text-xs text-ink-500">The sample order moves to this stage, which starts on the completion date.</p>
         </div>
       )}

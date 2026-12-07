@@ -274,7 +274,7 @@ export default async function MailPage({ searchParams }: { searchParams: SP }) {
           </FilterBar>
         </div>
         {logs.length ? (
-          <Table>
+          <Table stack>
             <thead>
               <tr>
                 <Th>When</Th>
@@ -288,21 +288,21 @@ export default async function MailPage({ searchParams }: { searchParams: SP }) {
             <tbody>
               {logs.map((l) => (
                 <tr key={String(l._id)} className={trHover}>
-                  <Td className="whitespace-nowrap">
+                  <Td label="When" className="whitespace-nowrap">
                     <span title={formatDateTime(l.createdAt)} className="text-[13px] text-ink-700">
                       {timeAgo(l.createdAt, now)}
                     </span>
                   </Td>
-                  <Td>
+                  <Td label="Type">
                     <Badge tone={KIND_META[l.kind].tone}>{KIND_META[l.kind].label}</Badge>
                   </Td>
-                  <Td>
+                  <Td label="To" className="max-md:col-span-2">
                     <p className="font-medium text-ink-800">{l.toName || l.to || "—"}</p>
                     {l.to && l.toName && <p className="text-[11px] text-ink-400">{l.to}</p>}
                     {!!l.cc?.length && <p className="text-[11px] text-ink-400">+ {l.cc.length} in copy</p>}
                   </Td>
-                  <Td className="max-w-[340px]">
-                    <p className="truncate text-ink-800" title={l.subject}>
+                  <Td label="Subject" className="max-w-[340px] max-md:col-span-2">
+                    <p className="truncate text-ink-800 max-md:whitespace-normal" title={l.subject}>
                       {l.subject}
                     </p>
                     {l.body && (
@@ -311,8 +311,10 @@ export default async function MailPage({ searchParams }: { searchParams: SP }) {
                       </p>
                     )}
                   </Td>
-                  <Td className="text-[13px]">{l.byName || "—"}</Td>
-                  <Td>
+                  <Td label="From" className="text-[13px]">
+                    {l.byName || "—"}
+                  </Td>
+                  <Td label="Status">
                     <Badge tone={STATUS_META[l.status].tone} dot title={l.error ?? undefined}>
                       {STATUS_META[l.status].label}
                     </Badge>

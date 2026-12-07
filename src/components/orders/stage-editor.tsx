@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, CalendarRange, Info, Link2, Lock, Plus, RotateCcw, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { CalendarRange, GripVertical, Info, Link2, Lock, Plus, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import { CONFIRMATION_STAGE, FABRIC_TYPES, STAGE_DEF, STAGE_LIBRARY, type FabricType } from "@/lib/domain";
 import { cn, formatDateShort } from "@/lib/format";
-import { defaultStageConfig, insertStage, isGroup, moveStage, newCustomStage, normalizeStages, planDates, removeStage, type StageConfig } from "@/lib/stages";
+import { SelectMenu } from "@/components/ui/select-menu";
+import { defaultStageConfig, insertStage, isGroup, moveStage, newCustomStage, normalizeStages, planDates, removeStage, reorderStages, type StageConfig } from "@/lib/stages";
 
 /** A stage row in the editor. `lock` explains why a stage with progress cannot be removed (edit mode). */
 export type EditorStage = StageConfig & { lock?: string | null; delayDays?: number };
@@ -65,6 +66,156 @@ function addBack(stages: EditorStage[], key: string, fabricType: FabricType): Ed
   return normalizeStages(relinked);
 }
 
+/* ------------------------------------------------------------ drag and drop */
+
+type Drag = {
+  key: string;
+  /** Rows that travel with the grabbed stage (its sub-stages too). */
+  rows: string[];
+  /** The sibling blocks in their current order (row keys per block). */
+  blocks: string[][];
+  from: number;
+  to: number;
+  /** Pointer travel in page pixels (follows auto-scroll too). */
+  dy: number;
+  /** Height of the grabbed block plus the gap below it. */
+  size: number;
+};
+
+const EDGE = 96;
+const GAP = 6;
+
+/**
+ * Pointer-based reordering (mouse, pen and touch): grab a handle, the other rows slide apart, drop to place.
+ * The page scrolls by itself near the top and bottom edges. Order is committed once, on drop.
+ */
+function useStageDrag(stages: EditorStage[], onChange: (next: EditorStage[]) => void, list: RefObject<HTMLOListElement | null>) {
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const geo = useRef<{ mids: number[]; center: number; startY: number; pointerY: number } | null>(null);
+  const current = useRef<Drag | null>(null);
+  const settle = useRef<{ rows: string[]; top: number } | null>(null);
+  const latest = useRef({ stages, onChange });
+  useEffect(() => {
+    latest.current = { stages, onChange };
+  });
+
+  const row = (k: string) => list.current?.querySelector<HTMLElement>(`[data-stage="${CSS.escape(k)}"]`) ?? null;
+
+  const start = (e: ReactPointerEvent, s: EditorStage) => {
+    if (e.button !== 0) return;
+    const siblings = stages.filter((x) => x.parent === s.parent);
+    if (siblings.length < 2) return;
+    e.preventDefault();
+    const blocks = siblings.map((x) => (x.parent ? [x.key] : [x.key, ...stages.filter((c) => c.parent === x.key).map((c) => c.key)]));
+    const rects = blocks.map((b) => {
+      const a = row(b[0]!)?.getBoundingClientRect();
+      const z = row(b[b.length - 1]!)?.getBoundingClientRect();
+      return { top: (a?.top ?? 0) + scrollY, bottom: (z?.bottom ?? 0) + scrollY };
+    });
+    const from = siblings.indexOf(s);
+    const me = rects[from]!;
+    geo.current = { mids: rects.map((r) => (r.top + r.bottom) / 2), center: (me.top + me.bottom) / 2, startY: e.clientY + scrollY, pointerY: e.clientY };
+    const d: Drag = { key: s.key, rows: blocks[from]!, blocks, from, to: from, dy: 0, size: me.bottom - me.top + GAP };
+    current.current = d;
+    setDrag(d);
+  };
+
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    const update = () => {
+      const g = geo.current;
+      const d = current.current;
+      if (!g || !d) return;
+      const dy = g.pointerY + scrollY - g.startY;
+      const center = g.center + dy;
+      const to = g.mids.filter((m, i) => i !== d.from && m < center).length;
+      if (dy !== d.dy || to !== d.to) {
+        current.current = { ...d, dy, to };
+        setDrag(current.current);
+      }
+    };
+    const finish = (commit: boolean) => {
+      const d = current.current;
+      current.current = null;
+      geo.current = null;
+      setDrag(null);
+      if (!d || !commit || d.to === d.from) return;
+      const el = row(d.rows[0]!);
+      if (el) settle.current = { rows: d.rows, top: el.getBoundingClientRect().top };
+      const { stages: now, onChange: commitChange } = latest.current;
+      commitChange(reorderStages(now, d.key, d.to));
+    };
+    const onMove = (e: PointerEvent) => {
+      if (geo.current) geo.current.pointerY = e.clientY;
+      update();
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && finish(false);
+    // Auto-scroll while the pointer sits near the top or bottom edge.
+    let raf = 0;
+    const tick = () => {
+      const g = geo.current;
+      if (g) {
+        const bottomEdge = innerHeight - EDGE - (innerWidth < 1024 ? 72 : 0);
+        const v = g.pointerY < EDGE ? -Math.ceil((EDGE - g.pointerY) / 5) : g.pointerY > bottomEdge ? Math.ceil((g.pointerY - bottomEdge) / 5) : 0;
+        if (v) {
+          scrollBy(0, v);
+          update();
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    addEventListener("pointermove", onMove);
+    addEventListener("pointerup", onUp);
+    addEventListener("pointercancel", onCancel);
+    addEventListener("keydown", onKey);
+    const body = document.body.style;
+    const prev = { cursor: body.cursor, select: body.userSelect };
+    body.cursor = "grabbing";
+    body.userSelect = "none";
+    return () => {
+      cancelAnimationFrame(raf);
+      removeEventListener("pointermove", onMove);
+      removeEventListener("pointerup", onUp);
+      removeEventListener("pointercancel", onCancel);
+      removeEventListener("keydown", onKey);
+      body.cursor = prev.cursor;
+      body.userSelect = prev.select;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listeners live for one drag; they read refs
+  }, [dragging]);
+
+  // After the drop, glide the moved rows from where they were let go into their new slot.
+  useLayoutEffect(() => {
+    const s = settle.current;
+    if (!s) return;
+    settle.current = null;
+    const el = row(s.rows[0]!);
+    if (!el) return;
+    const delta = s.top - el.getBoundingClientRect().top;
+    if (Math.abs(delta) < 1) return;
+    for (const k of s.rows) row(k)?.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the committed order arrives
+  }, [stages]);
+
+  /** Where a row should sit while something is being dragged. */
+  const offset = (key: string): number => {
+    if (!drag) return 0;
+    if (drag.rows.includes(key)) return drag.dy;
+    const j = drag.blocks.findIndex((b) => b.includes(key));
+    if (j === -1) return 0;
+    const k = j < drag.from ? j : j - 1;
+    if (j < drag.from && k >= drag.to) return drag.size;
+    if (j > drag.from && k < drag.to) return -drag.size;
+    return 0;
+  };
+
+  return { drag, start, offset };
+}
+
 export function StageEditor({
   stages,
   onChange,
@@ -79,13 +230,22 @@ export function StageEditor({
   error?: string;
 }) {
   const [openAfter, setOpenAfter] = useState<string | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const listRef = useRef<HTMLOListElement>(null);
+  const { drag, start, offset } = useStageDrag(stages, onChange, listRef);
   const [custom, setCustom] = useState({ name: "", days: "3" });
   const [customError, setCustomError] = useState("");
 
   const numbers = useMemo(() => numbering(stages), [stages]);
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(orderDate);
   const plan = useMemo(
-    () => (validDate ? planDates(stages.map((s) => ({ ...s, delayDays: s.delayDays ?? 0 })), orderDate) : null),
+    () =>
+      validDate
+        ? planDates(
+            stages.map((s) => ({ ...s, delayDays: s.delayDays ?? 0 })),
+            orderDate,
+          )
+        : null,
     [stages, orderDate, validDate],
   );
   const names = new Map(stages.map((s) => [s.key, s.name]));
@@ -95,6 +255,16 @@ export function StageEditor({
   const confirmBy = plan?.get(CONFIRMATION_STAGE)?.plannedEnd;
 
   const update = (key: string, patch: Partial<EditorStage>) => onChange(stages.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+
+  /** Keyboard reordering from the handle (↑ / ↓); focus stays on the handle. */
+  const nudge = (s: EditorStage, dir: -1 | 1) => {
+    const siblings = stages.filter((x) => x.parent === s.parent);
+    const at = siblings.indexOf(s) + dir;
+    if (at < 0 || at >= siblings.length) return;
+    onChange(moveStage(stages, s.key, dir));
+    setAnnounce(`${s.name} moved to position ${at + 1} of ${siblings.length}`);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-handle="${CSS.escape(s.key)}"]`)?.focus());
+  };
 
   const remove = (s: EditorStage) => {
     const kids = stages.filter((c) => c.parent === s.key);
@@ -146,14 +316,17 @@ export function StageEditor({
             Buyer response due <b className="text-ink-900">{formatDateShort(confirmBy)}</b>
           </span>
         )}
-        <span className="text-ink-400">Deadlines follow the &ldquo;Starts after&rdquo; links; dates update as you edit.</span>
+        <span className="flex items-start gap-1 text-ink-400">
+          <GripVertical className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          Drag a stage by its handle to reorder. Deadlines follow the &ldquo;Starts after&rdquo; links; dates update as you edit.
+        </span>
       </div>
 
       {error && <p className="animate-fade-in mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-700">{error}</p>}
 
       {/* Column labels (desktop) */}
-      <div className="hidden grid-cols-[3.25rem_2.5rem_minmax(0,1.5fr)_7.5rem_minmax(0,1.5fr)_8.5rem_2.25rem] gap-3 px-3 pb-1.5 text-[10.5px] font-bold tracking-wider text-ink-400 uppercase lg:grid">
-        <span>Order</span>
+      <div className="hidden grid-cols-[2.25rem_2.5rem_minmax(0,1.5fr)_7.5rem_minmax(0,1.5fr)_8.5rem_2.25rem] gap-3 px-3 pb-1.5 text-[10.5px] font-bold tracking-wider text-ink-400 uppercase lg:grid">
+        <span>Move</span>
         <span>No.</span>
         <span>Stage</span>
         <span>Days</span>
@@ -162,10 +335,14 @@ export function StageEditor({
         <span />
       </div>
 
-      <ol className="space-y-1.5">
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
+      <ol ref={listRef} className="space-y-1.5">
         {stages.map((s, idx) => {
           const siblings = stages.filter((x) => x.parent === s.parent);
-          const sibIdx = siblings.findIndex((x) => x.key === s.key);
+          const held = drag?.rows.includes(s.key) ?? false;
+          const shift = offset(s.key);
           const kids = stages.filter((c) => c.parent === s.key);
           const groupWithKids = isGroup(s) && kids.length > 0;
           const p = plan?.get(s.key);
@@ -175,39 +352,48 @@ export function StageEditor({
           return (
             <li
               key={s.key}
+              data-stage={s.key}
+              style={shift ? { transform: held ? `translateY(${shift}px) scale(1.012)` : `translateY(${shift}px)` } : undefined}
               className={cn(
-                "relative rounded-xl border bg-white/90 px-3 py-2.5 shadow-[0_1px_2px_rgb(16_24_40/0.04)] lg:grid lg:grid-cols-[3.25rem_2.5rem_minmax(0,1.5fr)_7.5rem_minmax(0,1.5fr)_8.5rem_2.25rem] lg:items-center lg:gap-3",
+                "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 rounded-xl border bg-white/90 px-2.5 py-2.5 shadow-[0_1px_2px_rgb(16_24_40/0.04)] lg:px-3 lg:grid-cols-[2.25rem_2.5rem_minmax(0,1.5fr)_7.5rem_minmax(0,1.5fr)_8.5rem_2.25rem] lg:items-center lg:gap-3",
                 s.parent ? "ml-6 border-l-4 border-ink-100 border-l-sky-300" : groupWithKids ? "border-sky-200 bg-sky-50/60" : "border-ink-100",
                 s.key === CONFIRMATION_STAGE && "border-emerald-200 bg-emerald-50/50",
+                drag && !held && "transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                held && "z-20 bg-white shadow-[0_18px_40px_-14px_rgb(16_24_40/0.45)] ring-2 ring-brand/35",
               )}
             >
-              {/* Move */}
-              <div className="mb-2 flex items-center gap-1 lg:mb-0">
+              {/* Move: drag handle (↑ / ↓ keys work on it too) */}
+              <div className="col-start-1 row-start-1 flex items-center gap-1 lg:col-auto lg:row-auto">
                 <button
                   type="button"
-                  onClick={() => onChange(moveStage(stages, s.key, -1))}
-                  disabled={sibIdx <= 0}
-                  className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-100 hover:text-ink-800 disabled:opacity-30"
-                  aria-label={`Move ${s.name} up`}
+                  data-handle={s.key}
+                  onPointerDown={(e) => {
+                    setOpenAfter(null);
+                    start(e, s);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      nudge(s, e.key === "ArrowUp" ? -1 : 1);
+                    }
+                  }}
+                  disabled={siblings.length < 2}
+                  title="Drag to reorder (or use the ↑ ↓ keys)"
+                  aria-label={`Reorder ${s.name}. Drag, or press the up and down arrow keys`}
+                  className={cn(
+                    "grid size-9 shrink-0 touch-none place-items-center rounded-lg text-ink-400 transition-colors select-none hover:bg-ink-100 hover:text-ink-700 focus-visible:ring-4 focus-visible:ring-brand/15 focus-visible:outline-none disabled:cursor-default disabled:opacity-30 lg:size-8",
+                    held ? "cursor-grabbing bg-brand/10 text-brand" : "cursor-grab",
+                  )}
                 >
-                  <ArrowUp className="size-3.5" />
+                  <GripVertical className="size-4" aria-hidden />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onChange(moveStage(stages, s.key, 1))}
-                  disabled={sibIdx === siblings.length - 1}
-                  className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-100 hover:text-ink-800 disabled:opacity-30"
-                  aria-label={`Move ${s.name} down`}
-                >
-                  <ArrowDown className="size-3.5" />
-                </button>
-                <span className="ml-1 font-mono text-xs font-bold text-ink-500 lg:hidden">{numbers.get(s.key)}</span>
+                <span className="font-mono text-xs font-bold text-ink-500 lg:hidden">{numbers.get(s.key)}</span>
               </div>
 
               <span className="hidden font-mono text-xs font-bold text-ink-500 lg:block">{numbers.get(s.key)}</span>
 
               {/* Name */}
-              <div className="min-w-0">
+              <div className="col-start-2 row-start-1 min-w-0 lg:col-auto lg:row-auto">
                 <input
                   value={s.name}
                   onChange={(e) => update(s.key, { name: e.target.value.slice(0, 80) })}
@@ -225,7 +411,7 @@ export function StageEditor({
               </div>
 
               {/* Days */}
-              <label className="mt-2 flex items-center gap-2 lg:mt-0">
+              <label className="col-span-3 col-start-1 row-start-2 flex items-center gap-2 justify-self-start pl-1 lg:col-auto lg:row-auto lg:justify-self-stretch lg:pl-0">
                 <span className="text-[11px] font-semibold text-ink-500 lg:hidden">Days</span>
                 <input
                   type="number"
@@ -241,7 +427,7 @@ export function StageEditor({
               </label>
 
               {/* Starts after */}
-              <div className="relative mt-2 min-w-0 lg:mt-0">
+              <div className="relative col-span-3 row-start-3 min-w-0 lg:col-auto lg:row-auto">
                 <button
                   type="button"
                   onClick={() => setOpenAfter(openAfter === s.key ? null : s.key)}
@@ -299,7 +485,7 @@ export function StageEditor({
               </div>
 
               {/* Planned */}
-              <p className="mt-2 font-mono text-[12px] text-ink-600 lg:mt-0">
+              <p className="col-span-3 col-start-1 row-start-2 justify-self-end pr-1 text-right font-mono text-[12px] whitespace-nowrap text-ink-600 lg:col-auto lg:row-auto lg:justify-self-stretch lg:pr-0 lg:text-left lg:whitespace-normal">
                 {p ? (
                   <>
                     {formatDateShort(p.plannedStart)} → <b className="text-ink-900">{formatDateShort(p.plannedEnd)}</b>
@@ -316,7 +502,7 @@ export function StageEditor({
                 disabled={!!locked}
                 title={locked ? `${locked}: stages with updates cannot be removed` : `Remove ${s.name}`}
                 aria-label={`Remove ${s.name}`}
-                className="absolute top-2 right-2 grid size-8 place-items-center rounded-lg text-ink-400 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 lg:static"
+                className="col-start-3 row-start-1 grid size-8 place-items-center justify-self-end rounded-lg text-ink-400 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 lg:col-auto lg:row-auto"
               >
                 {locked ? <Lock className="size-4" /> : <Trash2 className="size-4" />}
               </button>
@@ -325,7 +511,9 @@ export function StageEditor({
         })}
       </ol>
 
-      {stages.length === 0 && <p className="rounded-xl border border-dashed border-ink-200 px-4 py-6 text-center text-sm text-ink-500">No stages. Add one below or reset to the default stages.</p>}
+      {stages.length === 0 && (
+        <p className="rounded-xl border border-dashed border-ink-200 px-4 py-6 text-center text-sm text-ink-500">No stages. Add one below or reset to the default stages.</p>
+      )}
 
       {/* Tools */}
       <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
@@ -355,37 +543,34 @@ export function StageEditor({
               className="h-9 w-20 rounded-lg border border-ink-200 bg-white px-2 text-center font-mono text-sm focus:border-brand/50 focus:ring-4 focus:ring-brand/10 focus:outline-none"
             />
             <span className="text-[12px] text-ink-500">days</span>
-            <button type="button" onClick={addCustom} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand/8 px-3 text-[13px] font-semibold text-brand hover:bg-brand/14">
+            <button
+              type="button"
+              onClick={addCustom}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand/8 px-3 text-[13px] font-semibold text-brand hover:bg-brand/14"
+            >
               <Plus className="size-4" /> Add stage
             </button>
           </div>
           {customError ? (
             <p className="mt-1.5 text-xs font-medium text-rose-600">{customError}</p>
           ) : (
-            <p className="mt-1.5 text-[11px] text-ink-400">Added before Order Confirmation, timed from the stage above it. Move it and change &ldquo;Starts after&rdquo; as needed.</p>
+            <p className="mt-1.5 text-[11px] text-ink-400">
+              Added before Order Confirmation, timed from the stage above it. Move it and change &ldquo;Starts after&rdquo; as needed.
+            </p>
           )}
         </div>
         <div className="flex flex-wrap items-start gap-2 rounded-xl border border-ink-100 bg-white/80 p-3 lg:flex-col">
           {removed.length > 0 && (
-            <label className="flex items-center gap-2">
-              <Undo2 className="size-4 text-ink-400" aria-hidden />
-              <select
+            <div className="w-full sm:w-64">
+              <SelectMenu
+                label="Add back a default stage"
+                placeholder="Add back a default stage…"
+                icon={Undo2}
                 value=""
-                onChange={(e) => {
-                  if (e.target.value) onChange(addBack(stages, e.target.value, fabricType));
-                }}
-                aria-label="Add back a default stage"
-                className="h-9 cursor-pointer rounded-lg border border-ink-200 bg-white px-2 pr-7 text-[13px] text-ink-700 focus:border-brand/50 focus:outline-none"
-              >
-                <option value="">Add back a default stage…</option>
-                {removed.map((d) => (
-                  <option key={d.key} value={d.key}>
-                    {d.parent ? "↳ " : ""}
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(v) => v && onChange(addBack(stages, v, fabricType))}
+                options={removed.map((d) => ({ value: d.key, label: `${d.parent ? "↳ " : ""}${d.name}` }))}
+              />
+            </div>
           )}
           <button type="button" onClick={reset} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold text-ink-600 hover:bg-ink-100">
             <RotateCcw className="size-4" /> Reset to default stages

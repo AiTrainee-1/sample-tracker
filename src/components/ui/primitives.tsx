@@ -151,17 +151,18 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <header className="animate-fade-up mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+    <header className="animate-fade-up mb-5 flex flex-col gap-4 md:mb-6 md:flex-row md:items-end md:justify-between">
       <div className="flex min-w-0 items-center gap-4">
         {icon && <IconTile name={icon} tone={tone} size="lg" className="hidden sm:inline-grid" />}
         <div className="min-w-0">
-          {eyebrow && <p className="mb-1 text-[11px] font-bold tracking-[0.14em] text-brand uppercase">{eyebrow}</p>}
-          <h1 className="truncate text-2xl font-extrabold tracking-tight text-ink-900 md:text-[28px]">{title}</h1>
-          {subtitle && <p className="mt-1 text-sm text-ink-500">{subtitle}</p>}
+          {/* The phone top bar already names the portal, so the eyebrow only shows from md up. */}
+          {eyebrow && <p className="mb-1 hidden text-[11px] font-bold tracking-[0.14em] text-brand uppercase md:block">{eyebrow}</p>}
+          <h1 className="text-[23px] leading-tight font-extrabold tracking-tight text-balance text-ink-900 max-md:line-clamp-2 md:truncate md:text-[28px]">{title}</h1>
+          {subtitle && <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-500 md:mt-1 md:text-sm">{subtitle}</p>}
           {children}
         </div>
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="page-actions flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
@@ -197,11 +198,11 @@ export function StatTile({
         )}
       />
       <div className="relative flex items-start justify-between gap-3">
-        <p className="text-[12px] font-semibold text-ink-500">{label}</p>
+        <p className="text-[11.5px] leading-snug font-semibold text-ink-500 sm:text-[12px]">{label}</p>
         <IconTile name={icon} tone={tone} size="sm" className="transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6" />
       </div>
-      <div className="relative mt-2 font-mono text-[28px] leading-none font-bold tracking-tight text-ink-900 tabular-nums">{value}</div>
-      <div className="relative mt-2 flex min-h-5 items-center gap-2 text-xs text-ink-500">
+      <div className="relative mt-1.5 font-mono text-[24px] leading-none font-bold tracking-tight text-ink-900 tabular-nums sm:mt-2 sm:text-[28px]">{value}</div>
+      <div className="relative mt-2 flex min-h-5 items-center gap-2 text-[11.5px] text-ink-500 sm:text-xs">
         {trend && (
           <span
             className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-bold", trend.good ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700")}
@@ -214,7 +215,7 @@ export function StatTile({
       </div>
     </>
   );
-  const cls = cn("glass-card group relative block h-full overflow-hidden p-4", href && "hover-lift", className);
+  const cls = cn("glass-card group relative block h-full overflow-hidden p-3.5 sm:p-4", href && "hover-lift", className);
   return href ? (
     <Link href={href} className={cls}>
       {body}
@@ -309,9 +310,13 @@ export function EmptyState({ title, description, icon, action, className }: { ti
 
 /* ------------------------------------------------------------------ table */
 
-export function Table({ children, className }: { children: ReactNode; className?: string }) {
+/**
+ * `stack`: below md every row becomes a card of label/value pairs (`.table-stack` in globals.css).
+ * Give each `Td` a `label`; unlabelled cells (the order or person, actions, empty states) take the full row.
+ */
+export function Table({ children, className, stack = false }: { children: ReactNode; className?: string; stack?: boolean }) {
   return (
-    <div className={cn("scroll-thin overflow-x-auto", className)}>
+    <div className={cn("scroll-thin overflow-x-auto", stack && "table-stack", className)}>
       <table className="w-full min-w-max border-separate border-spacing-0 text-sm">{children}</table>
     </div>
   );
@@ -332,10 +337,24 @@ export function Th({ children, className, align = "left" }: { children?: ReactNo
   );
 }
 
-export function Td({ children, className, align = "left", colSpan }: { children?: ReactNode; className?: string; align?: "left" | "right" | "center"; colSpan?: number }) {
+export function Td({
+  children,
+  className,
+  align = "left",
+  colSpan,
+  label,
+}: {
+  children?: ReactNode;
+  className?: string;
+  align?: "left" | "right" | "center";
+  colSpan?: number;
+  /** Column name shown above the value when a `stack` table turns into cards on phones. */
+  label?: string;
+}) {
   return (
     <td
       colSpan={colSpan}
+      data-label={label}
       className={cn(
         "border-b border-ink-100 px-4 py-3 align-middle text-ink-700",
         align === "right" ? "text-right tabular-nums" : align === "center" ? "text-center" : "text-left",

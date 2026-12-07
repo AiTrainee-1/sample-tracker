@@ -11,17 +11,7 @@
 //  - A group (Fabric Side) finishes when its sub-stages finish.
 //  - A recorded delay pushes the stage's deadline out by the extra days; every
 //    stage that follows it moves with it.
-import {
-  CONFIRMATION_STAGE,
-  FABRIC_TYPES,
-  STAGE_DEF,
-  STAGE_HEALTH_META,
-  STAGE_LIBRARY,
-  type FabricType,
-  type StageHealth,
-  type StageRole,
-  type StageStatus,
-} from "@/lib/domain";
+import { CONFIRMATION_STAGE, FABRIC_TYPES, STAGE_DEF, STAGE_HEALTH_META, STAGE_LIBRARY, type FabricType, type StageHealth, type StageRole, type StageStatus } from "@/lib/domain";
 import { addDaysISO, diffDays } from "@/lib/format";
 
 /* -------------------------------------------------------------------------- */
@@ -150,6 +140,32 @@ export function moveStage<T extends StageConfig>(stages: T[], key: string, dir: 
   return normalizeStages(next, lookup);
 }
 
+/**
+ * Moves a stage to position `to` among its siblings (drag and drop). A top-level stage takes its
+ * sub-stages along; a sub-stage stays under its parent. Links that would now point downwards are
+ * re-pointed the same way as moveStage does.
+ */
+export function reorderStages<T extends StageConfig>(stages: T[], key: string, to: number): T[] {
+  const lookup = new Map(stages.map((s) => [s.key, s.after]));
+  const target = stages.find((s) => s.key === key);
+  if (!target) return stages;
+  const siblings = stages.filter((s) => s.parent === target.parent);
+  const from = siblings.indexOf(target);
+  const dest = Math.max(0, Math.min(siblings.length - 1, to));
+  if (from === dest) return stages;
+  const order = siblings.filter((s) => s !== target);
+  order.splice(dest, 0, target);
+  let next: T[];
+  if (target.parent) {
+    const first = stages.indexOf(siblings[0]!);
+    const rest = stages.filter((s) => s.parent !== target.parent);
+    next = [...rest.slice(0, first), ...order, ...rest.slice(first)];
+  } else {
+    next = order.flatMap((s) => [s, ...stages.filter((c) => c.parent === s.key)]);
+  }
+  return normalizeStages(next, lookup);
+}
+
 /** A new custom stage placed at the end, following the last stage that is not order confirmation. */
 export function newCustomStage(stages: StageConfig[], name: string, days: number): StageConfig {
   const tail = [...stages].reverse().find((s) => s.key !== CONFIRMATION_STAGE && !s.parent);
@@ -168,10 +184,11 @@ export function insertStage<T extends StageConfig>(stages: T[], stage: T): T[] {
 /* Planning                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export type PlanInput = Shape & Pick<StageConfig, "after" | "days"> & {
-  /** Total extra days recorded through Delay on this stage. */
-  delayDays: number;
-};
+export type PlanInput = Shape &
+  Pick<StageConfig, "after" | "days"> & {
+    /** Total extra days recorded through Delay on this stage. */
+    delayDays: number;
+  };
 
 export type PlannedDates = {
   /** Current plan (includes recorded delays, upstream and own). */

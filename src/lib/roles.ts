@@ -76,24 +76,25 @@ export function can(role: Role, permission: Permission): boolean {
 /* -------------------------------------------------------------------------- */
 
 /** `badge` names a live counter the shell fills in (unread notifications / chat). */
-export type NavItem = { href: string; label: string; icon: string; tone: Tone; exact?: boolean; badge?: "notifications" | "chat" };
+/** `short` is the label under the icon in the phone bottom bar. */
+export type NavItem = { href: string; label: string; short: string; icon: string; tone: Tone; exact?: boolean; badge?: "notifications" | "chat" };
 export type NavSection = { title: string; items: NavItem[] };
 
 const I = {
-  users: { href: "/admin", label: "Users & Access", icon: "UserCog", tone: "rose", exact: true },
-  mail: { href: "/admin/email", label: "Gmail Follow-ups", icon: "Mail", tone: "orange" },
+  users: { href: "/admin", label: "Users & Access", short: "Users", icon: "UserCog", tone: "rose", exact: true },
+  mail: { href: "/admin/email", label: "Gmail Follow-ups", short: "Gmail", icon: "Mail", tone: "orange" },
 
-  orders: { href: "/sample-orders", label: "Sample Orders", icon: "Shirt", tone: "blue" },
-  buyers: { href: "/buyers", label: "Buyers", icon: "Building2", tone: "sky" },
-  status: { href: "/status", label: "Sample Order Status", icon: "ListChecks", tone: "teal" },
-  conversion: { href: "/conversion", label: "Bulk Conversion", icon: "Repeat2", tone: "emerald" },
-  notifications: { href: "/notifications", label: "Notifications", icon: "Bell", tone: "amber", badge: "notifications" },
-  chat: { href: "/chat", label: "Chat", icon: "MessagesSquare", tone: "violet", badge: "chat" },
+  orders: { href: "/sample-orders", label: "Sample Orders", short: "Orders", icon: "Shirt", tone: "blue" },
+  buyers: { href: "/buyers", label: "Buyers", short: "Buyers", icon: "Building2", tone: "sky" },
+  status: { href: "/status", label: "Sample Order Status", short: "Status", icon: "ListChecks", tone: "teal" },
+  conversion: { href: "/conversion", label: "Bulk Conversion", short: "Bulk", icon: "Repeat2", tone: "emerald" },
+  notifications: { href: "/notifications", label: "Notifications", short: "Alerts", icon: "Bell", tone: "amber", badge: "notifications" },
+  chat: { href: "/chat", label: "Chat", short: "Chat", icon: "MessagesSquare", tone: "violet", badge: "chat" },
 
-  overview: { href: "/md", label: "Overview", icon: "LayoutDashboard", tone: "violet", exact: true },
-  tna: { href: "/md/tna", label: "TNA Sheet", icon: "CalendarClock", tone: "teal" },
-  monitor: { href: "/monitor", label: "Monitor", icon: "Radar", tone: "rose" },
-  team: { href: "/team", label: "Users", icon: "UsersRound", tone: "indigo" },
+  overview: { href: "/md", label: "Overview", short: "Overview", icon: "LayoutDashboard", tone: "violet", exact: true },
+  tna: { href: "/md/tna", label: "TNA Sheet", short: "TNA", icon: "CalendarClock", tone: "teal" },
+  monitor: { href: "/monitor", label: "Monitor", short: "Monitor", icon: "Radar", tone: "rose" },
+  team: { href: "/team", label: "Users", short: "Users", icon: "UsersRound", tone: "indigo" },
 } satisfies Record<string, NavItem>;
 
 export function navFor(role: Role): NavSection[] {
@@ -115,6 +116,14 @@ export function navFor(role: Role): NavSection[] {
         { title: "Team", items: [I.notifications, I.chat] },
       ];
   }
+}
+
+/** The four sections each role reaches most on a phone (bottom bar); the rest sit under "More". */
+const PHONE_TABS = ["/sample-orders", "/md", "/admin", "/md/tna", "/status", "/chat", "/buyers"];
+export function phoneTabs(nav: NavSection[]): NavItem[] {
+  const all = nav.flatMap((s) => s.items);
+  const picked = PHONE_TABS.filter((h) => all.some((i) => i.href === h)).slice(0, 4);
+  return all.filter((i) => picked.includes(i.href));
 }
 
 /** Route prefixes guarded by role in proxy.ts (optimistic; every page re-checks in the DAL). First match wins. */

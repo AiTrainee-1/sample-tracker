@@ -107,6 +107,12 @@ export function ChatApp({
     [initial.roomId]: { messages: initial.messages, hasMore: initial.hasMore, loaded: true, loadingOlder: false },
   });
   const [view, setView] = useState<"list" | "chat">(initialView);
+  // Phones: an open conversation takes the whole screen, so the shell hides its bottom bar.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-chat-open", view === "chat");
+    return () => root.removeAttribute("data-chat-open");
+  }, [view]);
   const [focusId, setFocusId] = useState<string | null>(initialFocus);
   const [replyTo, setReplyTo] = useState<MessageView | null>(null);
   const [forwarding, setForwarding] = useState<MessageView | null>(null);

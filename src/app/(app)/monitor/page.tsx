@@ -69,14 +69,21 @@ export default async function MonitorPage({ searchParams }: { searchParams: SP }
         <StatTile label="Stages not updated" value={counts.not_updated} hint={`${STALE_STAGE_DAYS}+ days silent`} icon="Clock" tone="violet" href={href("not_updated")} />
         <StatTile label="Delayed orders" value={counts.delayed} hint={`of ${data.orders.length} open`} icon="AlarmClock" tone="orange" href={href("delayed")} />
         <StatTile label="Pending stages" value={counts.pending} hint={`due in ≤ ${PENDING_WINDOW_DAYS} days`} icon="CalendarClock" tone="amber" href={href("pending")} />
-        <StatTile label="Overdue stages" value={counts.overdue} hint={overdueBuyerWindows ? `incl. ${overdueBuyerWindows} buyer response${overdueBuyerWindows === 1 ? "" : "s"} past 45 days` : "past deadline"} icon="AlarmClock" tone="rose" href={href("overdue")} />
+        <StatTile
+          label="Overdue stages"
+          value={counts.overdue}
+          hint={overdueBuyerWindows ? `incl. ${overdueBuyerWindows} buyer response${overdueBuyerWindows === 1 ? "" : "s"} past 45 days` : "past deadline"}
+          icon="AlarmClock"
+          tone="rose"
+          href={href("overdue")}
+        />
       </div>
 
       {/* Merchandiser scorecard */}
       <Card className="mb-6 overflow-hidden">
         <CardHeader title="Merchandiser follow-up" subtitle="Who needs a nudge. Click a number to see those rows." icon="UsersRound" tone="indigo" />
         {data.scorecard.length ? (
-          <Table className="mt-4">
+          <Table stack className="mt-4">
             <thead>
               <tr>
                 <Th>Merchandiser</Th>
@@ -97,20 +104,24 @@ export default async function MonitorPage({ searchParams }: { searchParams: SP }
                       {r.merch.name}
                     </Link>
                   </Td>
-                  <Td align="right">{r.open}</Td>
-                  <Td align="right">
+                  <Td label="Open orders" align="right">
+                    {r.open}
+                  </Td>
+                  <Td label="Overdue stages" align="right">
                     <Count n={r.overdue} href={href("overdue", r.merch.id)} tone="rose" />
                   </Td>
-                  <Td align="right">
+                  <Td label="Not followed up" align="right">
                     <Count n={r.stale} href={href("stale", r.merch.id)} tone="slate" />
                   </Td>
-                  <Td align="right">
+                  <Td label="Stages not updated" align="right">
                     <Count n={r.notUpdated} href={href("not_updated", r.merch.id)} tone="violet" />
                   </Td>
-                  <Td align="right">
+                  <Td label="Delays recorded" align="right">
                     <Count n={r.delays} href={href("delayed", r.merch.id)} tone="orange" />
                   </Td>
-                  <Td className="text-[13px] whitespace-nowrap text-ink-600">{r.lastActivity ? timeAgo(r.lastActivity, now) : "—"}</Td>
+                  <Td label="Last activity" className="text-[13px] whitespace-nowrap text-ink-600">
+                    {r.lastActivity ? timeAgo(r.lastActivity, now) : "—"}
+                  </Td>
                 </tr>
               ))}
             </tbody>
@@ -129,7 +140,11 @@ export default async function MonitorPage({ searchParams }: { searchParams: SP }
       <Card className="overflow-hidden">
         <p className="border-b border-ink-100 px-5 py-3 text-[13px] text-ink-500">{VIEW_HELP[view]}</p>
         {view === "stale" || view === "delayed" ? (
-          <OrderTable rows={view === "stale" ? data.stale : data.delayed} now={now} empty={view === "stale" ? "Every open sample order was updated recently." : "No delays recorded and nothing overdue."} />
+          <OrderTable
+            rows={view === "stale" ? data.stale : data.delayed}
+            now={now}
+            empty={view === "stale" ? "Every open sample order was updated recently." : "No delays recorded and nothing overdue."}
+          />
         ) : (
           <StageTable
             rows={view === "overdue" ? data.overdue : view === "pending" ? data.pending : data.notUpdated}
@@ -185,7 +200,12 @@ function Note({ stage }: { stage: StageView | null }) {
         <MessageSquareText className="mr-1 inline size-3 text-ink-400" aria-hidden />“{stage.lastRemark.text}”
       </p>,
     );
-  if (stage.queries.length) items.push(<p key="q" className="text-[11px] text-violet-600">Asked {stage.queries.length}× by MD</p>);
+  if (stage.queries.length)
+    items.push(
+      <p key="q" className="text-[11px] text-violet-600">
+        Asked {stage.queries.length}× by MD
+      </p>,
+    );
   return items.length ? <div className="max-w-[280px] space-y-0.5">{items}</div> : <span className="text-[12px] text-ink-300">No remarks</span>;
 }
 
@@ -203,7 +223,7 @@ function deadline(s: StageView) {
 function StageTable({ rows, now, empty }: { rows: StageRow[]; now: number; empty: string }) {
   if (!rows.length) return <EmptyState title="All clear" description={empty} />;
   return (
-    <Table>
+    <Table stack>
       <thead>
         <tr>
           <Th>Sample order</Th>
@@ -221,7 +241,7 @@ function StageTable({ rows, now, empty }: { rows: StageRow[]; now: number; empty
             <Td>
               <OrderCell o={o} />
             </Td>
-            <Td>
+            <Td label="Stage">
               <p className="font-semibold text-ink-900">
                 <span className="mr-1 font-mono text-[11px] text-ink-400">{s.number}</span>
                 {s.name}
@@ -231,12 +251,16 @@ function StageTable({ rows, now, empty }: { rows: StageRow[]; now: number; empty
                 <DelayChip days={s.delayDays} />
               </div>
             </Td>
-            <Td className="text-[13px] whitespace-nowrap">{o.merchandiser?.name ?? "—"}</Td>
-            <Td>{deadline(s)}</Td>
-            <Td>
+            <Td label="Merchandiser" className="text-[13px] whitespace-nowrap">
+              {o.merchandiser?.name ?? "—"}
+            </Td>
+            <Td label="Deadline">{deadline(s)}</Td>
+            <Td label="Delays & remarks" className="max-md:col-span-2">
               <Note stage={s} />
             </Td>
-            <Td className="text-[12px] whitespace-nowrap text-ink-600">{lastUpdate ? timeAgo(lastUpdate, now) : <span className="font-semibold text-rose-600">never</span>}</Td>
+            <Td label="Last update" className="text-[12px] whitespace-nowrap text-ink-600">
+              {lastUpdate ? timeAgo(lastUpdate, now) : <span className="font-semibold text-rose-600">never</span>}
+            </Td>
             <Td align="right">
               <AskMerchandiserButton
                 orderId={o.id}
@@ -259,7 +283,7 @@ function StageTable({ rows, now, empty }: { rows: StageRow[]; now: number; empty
 function OrderTable({ rows, now, empty }: { rows: OrderRow[]; now: number; empty: string }) {
   if (!rows.length) return <EmptyState title="All clear" description={empty} />;
   return (
-    <Table>
+    <Table stack>
       <thead>
         <tr>
           <Th>Sample order</Th>
@@ -277,7 +301,7 @@ function OrderTable({ rows, now, empty }: { rows: OrderRow[]; now: number; empty
             <Td>
               <OrderCell o={o} />
             </Td>
-            <Td>
+            <Td label="Currently at">
               <p className="max-w-[200px] truncate text-[13px] font-medium text-ink-800" title={o.location}>
                 {o.location}
               </p>
@@ -286,14 +310,18 @@ function OrderTable({ rows, now, empty }: { rows: OrderRow[]; now: number; empty
                 <DelayChip days={o.delayDays} />
               </div>
             </Td>
-            <Td className="text-[13px] whitespace-nowrap">{o.merchandiser?.name ?? "—"}</Td>
-            <Td>
+            <Td label="Merchandiser" className="text-[13px] whitespace-nowrap">
+              {o.merchandiser?.name ?? "—"}
+            </Td>
+            <Td label="Progress">
               <OrderProgress progress={o.progress} health={o.health} done={o.doneCount} total={o.totalCount} />
             </Td>
-            <Td>
+            <Td label="Delays & remarks" className="max-md:col-span-2">
               <Note stage={focus} />
             </Td>
-            <Td className="text-[12px] whitespace-nowrap text-ink-600">{timeAgo(o.lastActivityAt, now)}</Td>
+            <Td label="Last update" className="text-[12px] whitespace-nowrap text-ink-600">
+              {timeAgo(o.lastActivityAt, now)}
+            </Td>
             <Td align="right">
               <AskMerchandiserButton
                 orderId={o.id}

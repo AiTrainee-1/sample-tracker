@@ -100,7 +100,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
               description={users.length === 0 ? "Add your merchandisers (they enter all sample data) and the MD (who monitors it)." : "Try another role, status or search."}
             />
           ) : (
-            <Table>
+            <Table stack>
               <thead>
                 <tr>
                   <Th>User</Th>
@@ -128,12 +128,12 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
                           </div>
                         </div>
                       </Td>
-                      <Td>
+                      <Td label="Portal">
                         <Badge tone={info.tone} dot>
                           {info.portal}
                         </Badge>
                       </Td>
-                      <Td className="hidden text-xs text-ink-600 lg:table-cell">
+                      <Td label="Contact" className="hidden text-xs text-ink-600 lg:table-cell">
                         {u.phone || u.email ? (
                           <>
                             {u.phone && <p>{u.phone}</p>}
@@ -143,7 +143,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
                           <span className="text-ink-300">—</span>
                         )}
                       </Td>
-                      <Td>
+                      <Td label="Access">
                         {u.active ? (
                           <Badge tone="emerald" dot>
                             Active
@@ -152,16 +152,18 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
                           <Badge tone="slate">Switched off</Badge>
                         )}
                       </Td>
-                      <Td className="hidden text-xs text-ink-600 md:table-cell">{u.lastLoginAt ? timeAgo(u.lastLoginAt, now) : <span className="text-ink-400">Never</span>}</Td>
+                      <Td label="Last sign-in" className="hidden text-xs text-ink-600 md:table-cell">
+                        {u.lastLoginAt ? timeAgo(u.lastLoginAt, now) : <span className="text-ink-400">Never</span>}
+                      </Td>
                       <Td align="right">
-                        <div className="flex justify-end gap-1.5">
+                        <div className="flex justify-end gap-1.5 max-md:justify-start">
                           <Dialog
                             title={`Edit ${u.name}`}
                             description={`@${u.username}`}
                             icon={<Avatar name={u.name} tone={info.tone} />}
                             trigger={
                               <button type="button" className={buttonStyles("secondary", "xs")} title="Edit or reset password">
-                                <Pencil /> <span className="hidden xl:inline">Edit</span>
+                                <Pencil /> <span className="hidden max-md:inline xl:inline">Edit</span>
                               </button>
                             }
                           >
@@ -174,7 +176,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
                             title={u.active ? "Switch off access" : "Restore access"}
                             confirm={u.active ? `Switch off ${u.name}'s access? They are signed out and cannot sign in until restored.` : undefined}
                           >
-                            <Power /> <span className="hidden xl:inline">{u.active ? "Switch off" : "Restore"}</span>
+                            <Power /> <span className="hidden max-md:inline xl:inline">{u.active ? "Switch off" : "Restore"}</span>
                           </ActionButton>
                           {!u.lastLoginAt && (
                             <ActionButton action={deleteUser.bind(null, u.id)} size="xs" variant="ghost" title="Delete" confirm={`Delete ${u.name}'s account permanently?`}>
@@ -203,8 +205,8 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
             </h2>
             <ul className="list-disc space-y-1.5 pl-5 text-[13px] text-ink-600">
               <li>
-                <b className="text-ink-800">Merchandisers</b> enter and update everything: buyers, sample orders, stage plans and progress, sample production, costs and
-                bulk conversion.
+                <b className="text-ink-800">Merchandisers</b> enter and update everything: buyers, sample orders, stage plans and progress, sample production, costs and bulk
+                conversion.
               </li>
               <li>
                 <b className="text-ink-800">MDs</b> see all of it live in the MD portal (dashboards, TNA sheet, delays and analytics) but cannot change anything.

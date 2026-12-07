@@ -8,6 +8,7 @@ import { cn } from "@/lib/format";
 import type { FormState } from "@/lib/validations";
 import { Busy } from "./busy";
 import { buttonStyles, type ButtonSize, type ButtonVariant } from "./primitives";
+import { FormSelect } from "./select-menu";
 
 type Ctx = { state: FormState; pending: boolean };
 const FormCtx = createContext<Ctx>({ state: {}, pending: false });
@@ -148,28 +149,40 @@ export function TextField({ name, label, hint, defaultValue, required, className
   );
 }
 
-type SelectProps = Omit<ComponentProps<"select">, "name" | "defaultValue"> & {
+type SelectProps = {
   name: string;
   label: string;
   hint?: ReactNode;
   defaultValue?: string | null;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; hint?: string }>;
+  /** Text while nothing is picked. Optional fields also get it as a "none" row. */
   placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+  className?: string;
   fieldClassName?: string;
 };
 
-export function SelectField({ name, label, hint, defaultValue, options, placeholder, required, className, fieldClassName, ...props }: SelectProps) {
+/** Dropdown field (custom list, posts through a hidden input like a <select>). */
+export function SelectField({ name, label, hint, defaultValue, options, placeholder, required, disabled, className, fieldClassName }: SelectProps) {
   const { error, value } = useField(name, defaultValue);
+  const initial = value ?? (placeholder === undefined ? (options[0]?.value ?? "") : "");
   return (
     <Field label={label} name={name} hint={hint} error={error} required={required} className={fieldClassName}>
-      <select id={name} name={name} defaultValue={value ?? ""} aria-invalid={!!error} className={controlClass(!!error, cn("h-10 cursor-pointer pr-8", className))} {...props}>
-        {placeholder !== undefined && <option value="">{placeholder}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <FormSelect
+        key={initial}
+        id={name}
+        name={name}
+        label={label}
+        defaultValue={initial}
+        options={options}
+        placeholder={placeholder ?? "Choose…"}
+        clearable={placeholder !== undefined && !required}
+        invalid={!!error}
+        disabled={disabled}
+        describedBy={error ? `${name}-error` : undefined}
+        className={className}
+      />
     </Field>
   );
 }

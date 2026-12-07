@@ -130,7 +130,14 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
           href="/conversion"
         />
         <StatTile label="Response received" value={formatNumber(responded)} hint="Decision pending" icon="Inbox" tone="violet" href="/conversion?tab=responded" />
-        <StatTile label="Converted" value={formatNumber(converted)} hint={poQty ? `${formatNumber(poQty)} pcs on bulk POs` : "Bulk orders placed"} icon="BadgeCheck" tone="emerald" href="/conversion?tab=converted" />
+        <StatTile
+          label="Converted"
+          value={formatNumber(converted)}
+          hint={poQty ? `${formatNumber(poQty)} pcs on bulk POs` : "Bulk orders placed"}
+          icon="BadgeCheck"
+          tone="emerald"
+          href="/conversion?tab=converted"
+        />
         <StatTile label="Rejected" value={formatNumber(rejected)} hint="No bulk order" icon="CircleX" tone="rose" href="/conversion?tab=rejected" />
         <StatTile
           label="Conversion rate"
@@ -149,7 +156,13 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
           <div className="px-5 pt-4 pb-5">
             <Funnel
               steps={[
-                { label: "Reached order confirmation", hint: "of all sample orders", value: reached.length, color: SEQUENTIAL[3], share: orders.length ? reached.length / orders.length : null },
+                {
+                  label: "Reached order confirmation",
+                  hint: "of all sample orders",
+                  value: reached.length,
+                  color: SEQUENTIAL[3],
+                  share: orders.length ? reached.length / orders.length : null,
+                },
                 { label: "Buyer responded", hint: "of reached", value: answered, color: SEQUENTIAL[4], share: reached.length ? answered / reached.length : null },
                 { label: "Converted to bulk", hint: "of responded", value: converted, color: SEQUENTIAL[6], share: answered ? converted / answered : null },
               ]}
@@ -207,7 +220,13 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                 <Link href={`/sample-orders/${selected.id}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-brand hover:underline">
                   Full page <ArrowUpRight className="size-3.5" />
                 </Link>
-                <Link href={clearSelected} scroll={false} aria-label="Close" title="Close" className="grid size-7 place-items-center rounded-lg text-ink-400 hover:bg-ink-100 hover:text-ink-700">
+                <Link
+                  href={clearSelected}
+                  scroll={false}
+                  aria-label="Close"
+                  title="Close"
+                  className="grid size-7 place-items-center rounded-lg text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+                >
                   <X className="size-4" />
                 </Link>
               </>
@@ -241,7 +260,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
 
       <Card className="overflow-hidden">
         {shown.length ? (
-          <Table>
+          <Table stack>
             <thead>
               <tr>
                 <Th>Sample order</Th>
@@ -266,20 +285,24 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                       {tab === "all" && <ConversionBadge status={o.conversion.status} />}
                     </div>
                   </Td>
-                  <Td>
+                  <Td label="Buyer">
                     <BuyerTag buyer={o.buyer} />
                   </Td>
-                  <Td className="text-[13px]">{o.merchandiser?.name ?? "—"}</Td>
-                  <Td className="font-mono text-[12.5px] whitespace-nowrap">{formatDate(o.conversion.reachedAt)}</Td>
-                  <Td>
+                  <Td label="Merchandiser" className="text-[13px]">
+                    {o.merchandiser?.name ?? "—"}
+                  </Td>
+                  <Td label="Reached" className="font-mono text-[12.5px] whitespace-nowrap">
+                    {formatDate(o.conversion.reachedAt)}
+                  </Td>
+                  <Td label="Response window">
                     <WindowCell order={o} today={today} />
                   </Td>
-                  <Td className="max-w-[320px]">
+                  <Td label="Response / outcome" className="max-w-[320px] max-md:col-span-2">
                     <Outcome order={o} />
                   </Td>
                   {canManage && (
                     <Td align="right">
-                      <div className="flex flex-wrap justify-end gap-1.5">
+                      <div className="flex flex-wrap justify-end gap-1.5 max-md:justify-start">
                         <ConversionActions order={o} today={today} size="xs" />
                         <OcDelay order={o} today={today} size="xs" />
                       </div>
@@ -292,7 +315,9 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
         ) : (
           <EmptyState
             title={reached.length ? "Nothing in this list" : "No sample order has reached order confirmation yet"}
-            description={reached.length ? "Try another tab or clear the search." : "An order arrives here when its costing sheet is done and the 45-day buyer-response window starts."}
+            description={
+              reached.length ? "Try another tab or clear the search." : "An order arrives here when its costing sheet is done and the 45-day buyer-response window starts."
+            }
           />
         )}
       </Card>
@@ -319,7 +344,7 @@ function WindowCell({ order: o, today, wide = false }: { order: OrderView; today
   const tone = left < 0 ? "rose" : left <= 7 ? "amber" : "blue";
   const text = left < 0 ? `${-left}d overdue` : left === 0 ? "ends today" : `${left}d left`;
   return (
-    <div className={wide ? "w-full" : "w-40"}>
+    <div className={wide ? "w-full" : "w-40 max-md:w-full"}>
       <ProgressBar value={elapsed / total} tone={tone} label={`Response window: ${text}`} />
       <p className="mt-1 flex justify-between gap-2 text-[11px]">
         <span className={cn(left < 0 ? "font-semibold text-rose-700" : left <= 7 ? "font-semibold text-amber-700" : "text-ink-600")}>{text}</span>

@@ -17,7 +17,7 @@ export default async function ChatPage({ searchParams }: { searchParams: Promise
   const [initial, people] = await Promise.all([syncForUser(user, { conversationId: roomParam }), getPeople()]);
 
   return (
-    <div className="h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-3.5rem-3rem)]">
+    <div className="h-[calc(100dvh-3.5rem-var(--bottom-nav))] md:h-[calc(100dvh-3.5rem-3rem-var(--bottom-nav))]">
       <ChatApp
         key={`${roomParam ?? ""}:${m ?? ""}`}
         me={{ id: user.id, name: user.name, role: user.role }}

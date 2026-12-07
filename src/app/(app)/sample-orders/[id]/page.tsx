@@ -10,6 +10,7 @@ import { AskMerchandiserButton } from "@/components/mail/ask-merchandiser";
 import { BuyerTag, CategoryBadge, DelayChip, OrderStateBadge, StageHealthBadge } from "@/components/orders/badges";
 import { StageBoard, StageLegend } from "@/components/orders/stage-board";
 import { ConversionDetails, Quote } from "@/components/orders/stage-board-conversion-summary";
+import { OrderPanel } from "@/components/orders/order-panel";
 import { OrderManageActions } from "@/components/orders/stage-board-order-actions";
 import { ButtonLink, Card, CardHeader, KeyValue, PageHeader, RingGauge } from "@/components/ui/primitives";
 import { requirePermission } from "@/lib/dal";
@@ -58,6 +59,12 @@ export default async function SampleOrderPage({ params }: { params: Promise<{ id
                 <ListChecks /> Update stages
               </ButtonLink>
             )}
+            <OrderPanel label="Order details" icon="ClipboardList" tone="blue" title="Order details" subtitle={`${order.code} · ${order.name}`}>
+              <OrderDetails order={order} />
+            </OrderPanel>
+            <OrderPanel label="Activity" icon="History" tone="slate" title="Activity" subtitle="Everything recorded on this sample order" count={activity.length}>
+              <ActivityFeed items={activity} now={now} empty="No activity recorded yet." />
+            </OrderPanel>
             {canAsk && <AskMerchandiserButton orderId={order.id} orderCode={order.code} orderName={order.name} merchandiserName={order.merchandiser?.name ?? null} />}
             {canEdit && (
               <>
@@ -87,41 +94,29 @@ export default async function SampleOrderPage({ params }: { params: Promise<{ id
       )}
       {deliveryRisk && (
         <Alert tone="rose" icon={<AlertTriangle />} title="Delivery date at risk">
-          Sampling is now planned to finish on <b>{formatDate(order.plannedFinish)}</b>,{" "}
-          {diffDays(order.deliveryDate!, order.plannedFinish!)} day{diffDays(order.deliveryDate!, order.plannedFinish!) === 1 ? "" : "s"} after the
-          delivery date ({formatDate(order.deliveryDate)}).
+          Sampling is now planned to finish on <b>{formatDate(order.plannedFinish)}</b>, {diffDays(order.deliveryDate!, order.plannedFinish!)} day
+          {diffDays(order.deliveryDate!, order.plannedFinish!) === 1 ? "" : "s"} after the delivery date ({formatDate(order.deliveryDate)}).
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-5">
-          <ProgressSummary order={order} today={today} />
-
-          <Card className="p-4 sm:p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] font-bold text-ink-900">Stages</h2>
-                <p className="text-xs text-ink-500">
-                  {canUpdate ? "Mark stages done, record delays and add remarks here or on the Sample Order Status page." : "Read-only view of every stage, its plan and its history."}
-                </p>
-              </div>
-              <StageLegend />
-            </div>
-            <StageBoard order={order} today={today} mode={canUpdate ? "edit" : "view"} />
-          </Card>
-        </div>
-
-        <aside className="min-w-0 space-y-5">
-          <ConversionCard order={order} today={today} canConvert={canConvert} />
-          <DetailsCard order={order} />
-          <Card>
-            <CardHeader title="Activity" subtitle="Everything recorded on this sample order" icon="History" tone="slate" />
-            <div className="scroll-thin max-h-[520px] overflow-y-auto px-5 pt-3 pb-5">
-              <ActivityFeed items={activity} now={now} empty="No activity recorded yet." />
-            </div>
-          </Card>
-        </aside>
+      {/* Summary and bulk conversion side by side; the stages get the full width below. */}
+      <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <ProgressSummary order={order} today={today} />
+        <ConversionCard order={order} today={today} canConvert={canConvert} />
       </div>
+
+      <Card className="p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-bold text-ink-900">Stages</h2>
+            <p className="text-xs text-ink-500">
+              {canUpdate ? "Mark stages done, record delays and add remarks here or on the Sample Order Status page." : "Read-only view of every stage, its plan and its history."}
+            </p>
+          </div>
+          <StageLegend />
+        </div>
+        <StageBoard order={order} today={today} mode={canUpdate ? "edit" : "view"} />
+      </Card>
     </div>
   );
 }
@@ -150,7 +145,7 @@ function Alert({ tone, icon, title, children }: { tone: keyof typeof ALERT_TONE;
 function ProgressSummary({ order: o, today }: { order: OrderView; today: string }) {
   const daysToDelivery = o.deliveryDate ? diffDays(today, o.deliveryDate) : null;
   return (
-    <Card className="p-5">
+    <Card className="h-full p-5">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
         <RingGauge value={o.progress} tone={o.overdueCount ? "rose" : o.progress >= 1 ? "emerald" : "blue"} size={92} stroke={9}>
           <span className="leading-tight">
@@ -169,7 +164,12 @@ function ProgressSummary({ order: o, today }: { order: OrderView; today: string 
           </div>
           <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-4">
             <Metric label="Overdue stages" value={o.overdueCount} tone={o.overdueCount ? "text-rose-700" : undefined} />
-            <Metric label="Delays recorded" value={o.delayCount} hint={o.delayDays ? `+${o.delayDays} days in total` : undefined} tone={o.delayCount ? "text-orange-700" : undefined} />
+            <Metric
+              label="Delays recorded"
+              value={o.delayCount}
+              hint={o.delayDays ? `+${o.delayDays} days in total` : undefined}
+              tone={o.delayCount ? "text-orange-700" : undefined}
+            />
             <div className="min-w-0">
               <dt className="text-[11px] font-semibold tracking-wide text-ink-400 uppercase">Sampling finish</dt>
               <dd className="mt-0.5 text-sm font-semibold text-ink-800">{o.plannedFinish ? formatDate(o.plannedFinish) : "—"}</dd>
@@ -186,7 +186,11 @@ function ProgressSummary({ order: o, today }: { order: OrderView; today: string 
             <div className="min-w-0">
               <dt className="text-[11px] font-semibold tracking-wide text-ink-400 uppercase">Next due</dt>
               <dd className="mt-0.5 truncate text-sm font-semibold text-ink-800">{o.nextDue ? o.nextDue.name : "—"}</dd>
-              {o.nextDue && <dd className="mt-0.5 text-[11px] text-ink-500">{formatDate(o.nextDue.date)} · {relativeDays(diffDays(today, o.nextDue.date))}</dd>}
+              {o.nextDue && (
+                <dd className="mt-0.5 text-[11px] text-ink-500">
+                  {formatDate(o.nextDue.date)} · {relativeDays(diffDays(today, o.nextDue.date))}
+                </dd>
+              )}
             </div>
           </dl>
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-500">
@@ -221,7 +225,7 @@ function Metric({ label, value, hint, tone }: { label: string; value: number; hi
 
 function ConversionCard({ order: o, today, canConvert }: { order: OrderView; today: string; canConvert: boolean }) {
   return (
-    <Card>
+    <Card className="h-full">
       <CardHeader
         title="Bulk conversion"
         subtitle={CONVERSION_META[o.conversion.status].hint}
@@ -242,34 +246,32 @@ function ConversionCard({ order: o, today, canConvert }: { order: OrderView; tod
 
 /* ---------------------------------------------------------------- details */
 
-function DetailsCard({ order: o }: { order: OrderView }) {
+/** Body of the "Order details" panel. */
+function OrderDetails({ order: o }: { order: OrderView }) {
   const cat = SAMPLE_CATEGORIES[o.category];
   return (
-    <Card>
-      <CardHeader title="Order details" icon="ClipboardList" tone="blue" />
-      <div className="space-y-4 px-5 pt-3 pb-5">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-          <KeyValue label="Buyer">{o.buyer.name}</KeyValue>
-          <KeyValue label="IO number">{o.ioNumber || "—"}</KeyValue>
-          <KeyValue label="Style">{o.style || "—"}</KeyValue>
-          <KeyValue label="Colour">{o.color || "—"}</KeyValue>
-          <KeyValue label="Season">{o.season || "—"}</KeyValue>
-          <KeyValue label="Sample">
-            {cat.label} · {formatNumber(o.quantity)} pcs
-          </KeyValue>
-          <KeyValue label="Fabric">{FABRIC_TYPES[o.fabricType].label}</KeyValue>
-          <KeyValue label="Merchandiser">{o.merchandiser?.name ?? "Unassigned"}</KeyValue>
-          <KeyValue label="Order date">{formatDate(o.orderDate)}</KeyValue>
-          <KeyValue label="Delivery date">{o.deliveryDate ? formatDate(o.deliveryDate) : "Not set"}</KeyValue>
-          <KeyValue label="Created">{formatDateTime(o.createdAt)}</KeyValue>
-          <KeyValue label="Last activity">{formatDateTime(o.lastActivityAt)}</KeyValue>
-        </dl>
-        {o.description && <Quote label="Description">{o.description}</Quote>}
-        <div>
-          <p className="mb-2 text-[11px] font-semibold tracking-wide text-ink-400 uppercase">Tech pack</p>
-          <FileList files={o.techPack} empty="No tech pack uploaded." />
-        </div>
+    <div className="space-y-5">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5">
+        <KeyValue label="Buyer">{o.buyer.name}</KeyValue>
+        <KeyValue label="IO number">{o.ioNumber || "—"}</KeyValue>
+        <KeyValue label="Style">{o.style || "—"}</KeyValue>
+        <KeyValue label="Colour">{o.color || "—"}</KeyValue>
+        <KeyValue label="Season">{o.season || "—"}</KeyValue>
+        <KeyValue label="Sample">
+          {cat.label} · {formatNumber(o.quantity)} pcs
+        </KeyValue>
+        <KeyValue label="Fabric">{FABRIC_TYPES[o.fabricType].label}</KeyValue>
+        <KeyValue label="Merchandiser">{o.merchandiser?.name ?? "Unassigned"}</KeyValue>
+        <KeyValue label="Order date">{formatDate(o.orderDate)}</KeyValue>
+        <KeyValue label="Delivery date">{o.deliveryDate ? formatDate(o.deliveryDate) : "Not set"}</KeyValue>
+        <KeyValue label="Created">{formatDateTime(o.createdAt)}</KeyValue>
+        <KeyValue label="Last activity">{formatDateTime(o.lastActivityAt)}</KeyValue>
+      </dl>
+      {o.description && <Quote label="Description">{o.description}</Quote>}
+      <div>
+        <p className="mb-2 text-[11px] font-semibold tracking-wide text-ink-400 uppercase">Tech pack</p>
+        <FileList files={o.techPack} empty="No tech pack uploaded." />
       </div>
-    </Card>
+    </div>
   );
 }

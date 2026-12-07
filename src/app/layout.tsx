@@ -26,8 +26,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           closeButton
           visibleToasts={4}
           gap={10}
-          offset={24}
-          mobileOffset={{ bottom: 14, left: 12, right: 12 }}
+          offset={{ bottom: "calc(24px + var(--bottom-nav, 0px))" }}
+          mobileOffset={{ bottom: "calc(12px + var(--bottom-nav, 0px))", left: 12, right: 12 }}
           toastOptions={{ className: "ukt-toast", duration: 4500 }}
         />
       </body>

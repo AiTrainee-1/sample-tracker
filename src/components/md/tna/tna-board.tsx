@@ -44,6 +44,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AskMerchandiserButton } from "@/components/mail/ask-merchandiser";
+import { SelectMenu } from "@/components/ui/select-menu";
 import type { StageHealth } from "@/lib/domain";
 import { addDaysISO, cn, diffDays, formatDateShort, isoToDate } from "@/lib/format";
 import { tnaCsv } from "./csv";
@@ -459,7 +460,7 @@ export function TnaBoard({ data, buyers, merchandisers, initial }: { data: TnaDa
         "relative flex flex-col overflow-hidden bg-white/80 backdrop-blur-xl",
         full
           ? "fixed inset-0 z-50"
-          : "h-[calc(100dvh-3.5rem-1.5rem)] min-h-[540px] rounded-[22px] border border-white/80 shadow-[0_20px_50px_-24px_rgb(16_24_40/0.35)] ring-1 ring-ink-900/5 md:h-[calc(100dvh-3.5rem-2.5rem)]",
+          : "h-[calc(100dvh-3.5rem-1.5rem-var(--bottom-nav))] min-h-[480px] rounded-[22px] border border-white/80 shadow-[0_20px_50px_-24px_rgb(16_24_40/0.35)] ring-1 ring-ink-900/5 md:h-[calc(100dvh-3.5rem-2.5rem-var(--bottom-nav))]",
       )}
     >
       {/* Toolbar */}
@@ -654,22 +655,17 @@ function Picker({
   half?: boolean;
 }) {
   return (
-    <label className={cn("relative max-sm:min-w-0", half ? "max-sm:grow max-sm:basis-[calc(50%-4px)]" : "max-sm:flex-1")}>
-      <span className="sr-only">{label}</span>
-      <Icon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-400" aria-hidden />
-      <select
+    <div className={cn("min-w-0 sm:w-[210px]", half ? "max-sm:grow max-sm:basis-[calc(50%-4px)]" : "max-sm:flex-1")}>
+      <SelectMenu
+        label={label}
+        icon={Icon}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-10 cursor-pointer appearance-none truncate max-sm:w-full sm:max-w-[230px] rounded-xl border border-ink-200 bg-white/90 pr-9 pl-9 text-[13.5px] font-medium text-ink-800 shadow-sm transition hover:border-ink-300 focus:border-brand focus:ring-4 focus:ring-brand/10 focus:outline-none"
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-ink-400" aria-hidden />
-    </label>
+        onChange={onChange}
+        options={options}
+        placeholder={options[0]?.label ?? label}
+        highlightActive={value !== "" && value !== options[0]?.value}
+      />
+    </div>
   );
 }
 

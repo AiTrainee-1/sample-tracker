@@ -4,13 +4,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, CalendarDays, ChevronsLeft, LogOut, Menu, Search, X } from "lucide-react";
+import { Bell, CalendarDays, ChevronRight, ChevronsLeft, LayoutGrid, LogOut, Search, X } from "lucide-react";
 import { logout } from "@/app/actions/auth";
 import { Monogram, Wordmark } from "@/components/brand/logo";
 import { Icon } from "@/components/ui/icon";
 import { TONE } from "@/components/ui/tone";
 import { cn } from "@/lib/format";
-import type { NavSection } from "@/lib/roles";
+import { phoneTabs, type NavItem, type NavSection } from "@/lib/roles";
 import type { Tone } from "@/lib/domain";
 import { usePulse, type Pulse } from "./use-pulse";
 
@@ -201,7 +201,7 @@ function SidebarContent({
   );
 }
 
-function SearchBox({ className }: { className?: string }) {
+function SearchBox({ className, autoFocus, onDone }: { className?: string; autoFocus?: boolean; onDone?: () => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   return (
@@ -212,6 +212,7 @@ function SearchBox({ className }: { className?: string }) {
         e.preventDefault();
         const term = q.trim();
         if (term) router.push(`/sample-orders?q=${encodeURIComponent(term)}`);
+        if (term) onDone?.();
       }}
     >
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-400" aria-hidden />
@@ -220,9 +221,180 @@ function SearchBox({ className }: { className?: string }) {
         onChange={(e) => setQ(e.target.value)}
         placeholder="Find sample order, IO no., style or buyer…"
         aria-label="Search sample orders"
-        className="h-9 w-full rounded-xl border border-ink-200/80 bg-white/70 pr-3 pl-9 text-sm text-ink-800 shadow-[inset_0_1px_2px_rgb(16_24_40/0.04)] transition-all placeholder:text-ink-400 focus:border-brand/50 focus:bg-white focus:ring-4 focus:ring-brand/10 focus:outline-none"
+        type="search"
+        enterKeyHint="search"
+        autoFocus={autoFocus}
+        className="h-10 w-full sm:h-9 rounded-xl border border-ink-200/80 bg-white/70 pr-3 pl-9 text-sm text-ink-800 shadow-[inset_0_1px_2px_rgb(16_24_40/0.04)] transition-all placeholder:text-ink-400 focus:border-brand/50 focus:bg-white focus:ring-4 focus:ring-brand/10 focus:outline-none"
       />
     </form>
+  );
+}
+
+/** Phone bottom bar: the role's four main sections plus "More". Hidden on desktop and inside a chat conversation. */
+function BottomNav({
+  tabs,
+  nav,
+  pulse,
+  pathname,
+  moreOpen,
+  onMore,
+}: {
+  tabs: NavItem[];
+  nav: NavSection[];
+  pulse: Pulse;
+  pathname: string;
+  moreOpen: boolean;
+  onMore: () => void;
+}) {
+  const active = moreOpen ? "#more" : (activeHref(pathname, nav) ?? "");
+  const onTab = tabs.some((t) => t.href === active);
+  const restUnread = nav.flatMap((s) => s.items).some((i) => !tabs.includes(i) && i.badge && pulse[i.badge] > 0);
+  const cell =
+    "relative flex h-full flex-col items-center justify-center gap-1 rounded-2xl text-[10.5px] font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/30";
+  return (
+    <nav
+      data-bottom-nav
+      aria-label="Quick navigation"
+      className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(env(safe-area-inset-bottom),0.625rem)] lg:hidden [:root[data-chat-open]_&]:hidden"
+    >
+      <ul className="grid h-16 grid-cols-5 gap-1 rounded-[22px] border border-white/80 bg-white/[0.88] p-1.5 shadow-[0_14px_40px_-14px_rgb(16_24_40/0.4)] ring-1 ring-ink-900/[0.05] backdrop-blur-xl backdrop-saturate-150">
+        {tabs.map((t) => {
+          const on = t.href === active;
+          const count = t.badge ? pulse[t.badge] : 0;
+          return (
+            <li key={t.href}>
+              <Link href={t.href} aria-current={on ? "page" : undefined} className={cn(cell, on ? "text-brand" : "text-ink-500 active:text-ink-800")}>
+                {on && <motion.span layoutId="bottom-tab" className="absolute inset-0 rounded-2xl bg-brand/[0.08]" transition={{ type: "spring", stiffness: 480, damping: 38 }} />}
+                <span className={cn("relative [&_svg]:size-[21px]", on && "[&_svg]:stroke-[2.3]")}>
+                  <Icon name={t.icon} />
+                  {count > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-1 text-center font-mono text-[9.5px] leading-4 font-bold text-white ring-2 ring-white">
+                      {countLabel(count)}
+                    </span>
+                  )}
+                </span>
+                <span className="relative max-w-full truncate px-0.5">{t.short}</span>
+              </Link>
+            </li>
+          );
+        })}
+        <li>
+          <button
+            type="button"
+            onClick={onMore}
+            aria-expanded={moreOpen}
+            aria-label="More sections and account"
+            className={cn(cell, "w-full", moreOpen || (!onTab && active) ? "text-brand" : "text-ink-500")}
+          >
+            {(moreOpen || (!onTab && active)) && (
+              <motion.span layoutId="bottom-tab" className="absolute inset-0 rounded-2xl bg-brand/[0.08]" transition={{ type: "spring", stiffness: 480, damping: 38 }} />
+            )}
+            <span className="relative">
+              <LayoutGrid className="size-[21px]" aria-hidden />
+              {restUnread && <span className="absolute -top-0.5 -right-1 size-2.5 rounded-full bg-rose-500 ring-2 ring-white" aria-hidden />}
+            </span>
+            <span className="relative">More</span>
+          </button>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
+/** Phone "More" sheet: every section as a tile grid, the account and sign out. */
+function MoreSheet({ user, nav, tabs, pulse, onClose }: { user: ShellUser; nav: NavSection[]; tabs: NavItem[]; pulse: Pulse; onClose: () => void }) {
+  const pathname = usePathname();
+  const active = activeHref(pathname, nav);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  const initials = user.name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("");
+  return (
+    <div className="fixed inset-0 z-40 lg:hidden">
+      <motion.div className="absolute inset-0 bg-ink-950/45 backdrop-blur-[3px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu"
+        className="scroll-none absolute inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto rounded-t-[30px] bg-white/95 px-4 pt-2.5 pb-[calc(var(--bottom-nav)+0.75rem)] shadow-[0_-24px_60px_-24px_rgb(16_24_40/0.5)] backdrop-blur-xl"
+        initial={{ y: "100%" }}
+        animate={{ y: 0 }}
+        exit={{ y: "100%" }}
+        transition={{ type: "spring", stiffness: 420, damping: 40 }}
+      >
+        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-ink-200" aria-hidden />
+        <Link href="/account" onClick={onClose} className="flex items-center gap-3 rounded-2xl bg-ink-50/80 p-3 ring-1 ring-ink-100 active:scale-[0.99]">
+          <span className={cn("grid size-11 shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-md", TONE[user.tone].tile)}>
+            {initials}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-bold text-ink-900">{user.name}</span>
+            <span className="block truncate text-[12.5px] text-ink-500">
+              {user.roleLabel} · @{user.username}
+            </span>
+          </span>
+          <span className="flex items-center gap-0.5 text-[12.5px] font-semibold text-brand">
+            Account <ChevronRight className="size-4" aria-hidden />
+          </span>
+        </Link>
+
+        {nav.map((section) => (
+          <section key={section.title} className="mt-5">
+            <p className="mb-2 px-1 text-[11px] font-bold tracking-[0.14em] text-ink-400 uppercase">{section.title}</p>
+            <ul className="grid grid-cols-3 gap-2">
+              {section.items.map((item) => {
+                const on = item.href === active;
+                const count = item.badge ? pulse[item.badge] : 0;
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      onClick={onClose}
+                      aria-current={on ? "page" : undefined}
+                      className={cn(
+                        "relative flex h-full flex-col items-center gap-2 rounded-2xl px-1.5 pt-3.5 pb-3 text-center ring-1 transition-colors active:scale-[0.98]",
+                        on ? "bg-brand/[0.07] ring-brand/25" : "bg-white ring-ink-100 hover:bg-ink-50",
+                      )}
+                    >
+                      <span className={cn("grid size-11 place-items-center rounded-2xl bg-gradient-to-br text-white shadow-md [&_svg]:size-5", TONE[item.tone as Tone].tile)}>
+                        <Icon name={item.icon} />
+                      </span>
+                      <span className={cn("text-[12px] leading-tight font-semibold", on ? "text-brand" : "text-ink-700")}>{item.label}</span>
+                      {count > 0 && (
+                        <span className="absolute top-2 right-2 min-w-5 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-1 text-center font-mono text-[10px] leading-5 font-bold text-white">
+                          {countLabel(count)}
+                        </span>
+                      )}
+                      {tabs.includes(item) && <span className="sr-only">(also in the bottom bar)</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+
+        <form action={logout} className="mt-5">
+          <button
+            type="submit"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-rose-50 text-[14px] font-semibold text-rose-600 ring-1 ring-rose-100 active:scale-[0.99]"
+          >
+            <LogOut className="size-4" aria-hidden /> Sign out
+          </button>
+        </form>
+      </motion.div>
+    </div>
   );
 }
 
@@ -241,6 +413,7 @@ export function AppShell({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const toggleSidebar = () => {
     const next = !collapsed;
@@ -255,19 +428,9 @@ export function AppShell({
   if (pathname !== lastPath) {
     setLastPath(pathname);
     setOpen(false);
+    setSearching(false);
   }
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open]);
+  const tabs = phoneTabs(nav);
 
   // Full-height workspaces (the TNA board) get a slim frame and no footer.
   const fullBleed = pathname === "/md/tna";
@@ -300,51 +463,35 @@ export function AppShell({
         <ChevronsLeft className={cn("size-4 transition-transform duration-300", collapsed && "rotate-180")} />
       </button>
 
-      {/* Mobile drawer */}
-      <AnimatePresence>
-        {open && (
-          <>
-            <motion.div
-              className="fixed inset-0 z-40 bg-ink-950/50 backdrop-blur-sm lg:hidden"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setOpen(false)}
-            />
-            <motion.aside
-              className="fixed inset-y-0 left-0 z-50 w-[280px] overflow-hidden bg-gradient-to-b from-navy-900 to-navy-950 shadow-2xl lg:hidden"
-              initial={{ x: -300 }}
-              animate={{ x: 0 }}
-              exit={{ x: -300 }}
-              transition={{ type: "spring", stiffness: 380, damping: 36 }}
-              aria-label="Navigation"
-            >
-              <button
-                onClick={() => setOpen(false)}
-                className="absolute top-5 right-4 z-10 grid size-8 place-items-center rounded-lg text-slate-300 hover:bg-white/10"
-                aria-label="Close menu"
-              >
-                <X className="size-5" />
-              </button>
-              <SidebarContent user={user} nav={nav} onNavigate={() => setOpen(false)} layoutKey="mobile" pulse={pulse} />
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
+      {/* Phone: everything else (and the account) in a sheet from the bottom bar's "More" */}
+      <AnimatePresence>{open && <MoreSheet user={user} nav={nav} tabs={tabs} pulse={pulse} onClose={() => setOpen(false)} />}</AnimatePresence>
 
       <div className={cn("flex min-h-dvh flex-col transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]", collapsed ? "lg:pl-[84px]" : "lg:pl-[264px]")}>
         {/* Top bar */}
-        <header className="glass sticky top-0 z-20 border-b border-white/70 shadow-[0_1px_0_0_rgb(16_24_40/0.03)]">
-          <div className="flex h-14 items-center gap-3 px-4 md:px-8">
-            <button onClick={() => setOpen(true)} className="relative grid size-9 place-items-center rounded-xl text-ink-600 hover:bg-ink-100 lg:hidden" aria-label="Open menu">
-              <Menu className="size-5" />
-              {pulse.chat > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-rose-500 ring-2 ring-white" aria-hidden />}
-            </button>
-            <Link href={user.home} className="flex items-center gap-2 lg:hidden">
-              <Monogram className="w-8" shine={false} />
-              <span className="text-sm font-bold text-ink-900">{user.portal}</span>
+        <header className="glass sticky top-0 z-20 border-b border-white/70 shadow-[0_1px_0_0_rgb(16_24_40/0.03)] max-lg:bg-white/[0.86]">
+          <div className="flex h-14 items-center gap-2.5 px-4 md:px-8">
+            <Link href={user.home} className="flex min-w-0 items-center gap-2.5 lg:hidden">
+              <Monogram className="w-9 shrink-0" shine={false} />
+              <span className="min-w-0 leading-tight">
+                <span className="block truncate text-[14.5px] font-extrabold tracking-tight text-ink-900">{user.portal}</span>
+                <span className="block truncate text-[11px] font-medium text-ink-500">{user.name}</span>
+              </span>
             </Link>
             {user.canSearch && <SearchBox className="ml-auto hidden w-full max-w-sm sm:block lg:ml-0" />}
+            {user.canSearch && (
+              <button
+                type="button"
+                onClick={() => setSearching((v) => !v)}
+                aria-expanded={searching}
+                aria-label={searching ? "Close search" : "Search sample orders"}
+                className={cn(
+                  "ml-auto grid size-10 shrink-0 place-items-center rounded-xl border border-ink-200/70 bg-white/80 text-ink-600 transition-colors active:scale-95 sm:hidden",
+                  searching && "border-brand/40 text-brand",
+                )}
+              >
+                {searching ? <X className="size-4.5" aria-hidden /> : <Search className="size-4.5" aria-hidden />}
+              </button>
+            )}
             <div className="ml-auto hidden items-center gap-2 rounded-xl border border-ink-200/70 bg-white/70 px-3 py-1.5 text-xs font-semibold text-ink-600 md:flex">
               <CalendarDays className="size-3.5 text-brand" aria-hidden />
               {today}
@@ -355,9 +502,9 @@ export function AppShell({
                 title={pulse.notifications ? `${pulse.notifications} unread notifications` : "Notifications"}
                 aria-label={pulse.notifications ? `Notifications, ${pulse.notifications} unread` : "Notifications"}
                 className={cn(
-                  "relative grid size-9 shrink-0 place-items-center rounded-xl border border-ink-200/70 bg-white/70 text-ink-600 transition-colors hover:border-brand/40 hover:text-brand",
+                  "relative grid size-10 shrink-0 place-items-center rounded-xl border border-ink-200/70 bg-white/80 text-ink-600 transition-colors hover:border-brand/40 hover:text-brand active:scale-95 sm:size-9",
                   pathname === "/notifications" && "border-brand/40 text-brand",
-                  "max-md:ml-auto",
+                  !user.canSearch && "max-md:ml-auto",
                 )}
               >
                 <Bell className="size-4.5" aria-hidden />
@@ -369,13 +516,41 @@ export function AppShell({
               </Link>
             )}
           </div>
+          <AnimatePresence initial={false}>
+            {searching && (
+              <motion.div
+                className="overflow-hidden sm:hidden"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <div className="px-4 pb-3">
+                  <SearchBox autoFocus onDone={() => setSearching(false)} />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </header>
 
         {/* The chat fills the viewport: no page padding on phones and no footer. */}
-        <main className={cn("flex-1", pathname === "/chat" ? "md:px-8 md:py-6" : fullBleed ? "px-3 py-3 md:px-5 md:py-5" : "px-4 py-6 md:px-8 md:py-8")}>{children}</main>
+        <main
+          className={cn(
+            "flex-1",
+            pathname === "/chat"
+              ? "md:px-8 md:pt-6"
+              : fullBleed
+                ? "px-3 pt-3 md:px-5 md:pt-5"
+                : "px-4 pt-5 pb-[calc(1.5rem+var(--bottom-nav))] md:px-8 md:pt-8 md:pb-[calc(2rem+var(--bottom-nav))]",
+          )}
+        >
+          {children}
+        </main>
 
-        {pathname !== "/chat" && !fullBleed && <footer className="px-4 pb-6 text-[11px] text-ink-400 md:px-8">UK Textiles · Sample Tracker</footer>}
+        {pathname !== "/chat" && !fullBleed && <footer className="hidden px-4 pb-6 text-[11px] text-ink-400 md:px-8 lg:block">UK Textiles · Sample Tracker</footer>}
       </div>
+
+      <BottomNav tabs={tabs} pulse={pulse} pathname={pathname} nav={nav} moreOpen={open} onMore={() => setOpen((v) => !v)} />
     </div>
   );
 }

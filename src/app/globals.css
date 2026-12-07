@@ -366,6 +366,40 @@ body {
   @apply animate-shimmer rounded-lg;
 }
 
+/* Height the phone bottom bar takes (0 on desktop, and while a chat conversation is open). Pages pad by it. */
+:root {
+  --bottom-nav: 0px;
+}
+@media (max-width: 1023.98px) {
+  :root:has([data-bottom-nav]) {
+    --bottom-nav: calc(4rem + max(env(safe-area-inset-bottom), 0.625rem) + 0.375rem);
+  }
+  :root[data-chat-open] {
+    --bottom-nav: 0px;
+  }
+}
+
+/* Page header buttons share the row on phones (and wrap when they do not fit). */
+@media (max-width: 767.98px) {
+  .page-actions > :not(.contents),
+  .page-actions > .contents > * {
+    flex: 1 1 0;
+    min-width: max-content;
+    justify-content: center;
+  }
+  .page-actions > form > :is(a, button) {
+    width: 100%;
+  }
+}
+
+/* No visible scrollbar (sideways chip rows). */
+.scroll-none {
+  scrollbar-width: none;
+}
+.scroll-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Thin floating scrollbars for panes and tables. */
 .scroll-thin {
   scrollbar-width: thin;
@@ -387,6 +421,58 @@ body {
 .scroll-dark {
   scrollbar-width: thin;
   scrollbar-color: rgb(255 255 255 / 0.14) transparent;
+}
+
+/*
+ * <Table stack> on phones: one card per row, each cell a small caption (<Td label>) over its value.
+ * Unlabelled cells (the order or person, actions, empty states) take the full row. Unlayered on purpose,
+ * so it beats the table's own utilities (min-w-max, cell padding, borders, alignment, nowrap).
+ */
+@media (max-width: 767.98px) {
+  .table-stack > table,
+  .table-stack > table > tbody {
+    display: block;
+    min-width: 0;
+  }
+  .table-stack > table > thead {
+    display: none;
+  }
+  .table-stack > table > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* A half-width cell fills the gap a full-width (col-span-2) one leaves. */
+    grid-auto-flow: row dense;
+    gap: 6px 14px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--color-ink-100);
+  }
+  .table-stack > table > tbody > tr:last-child {
+    border-bottom: 0;
+  }
+  /* Grid items are blockified, so cells become blocks while `hidden` ones stay hidden. */
+  .table-stack > table > tbody > tr > td {
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-stack > table > tbody > tr > td:not([data-label]) {
+    grid-column: 1 / -1;
+  }
+  .table-stack > table > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ink-400);
+  }
 }
 
 /* Hatched fill for "late" segments (texture, not colour alone). */
