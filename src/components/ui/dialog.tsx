@@ -4,10 +4,11 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore, u
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { LoaderCircle, X } from "lucide-react";
+import { X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/format";
 import type { FormState } from "@/lib/validations";
+import { Busy } from "./busy";
 import { buttonStyles, type ButtonSize, type ButtonVariant } from "./primitives";
 
 const DialogCtx = createContext<{ close: () => void }>({ close: () => {} });
@@ -81,7 +82,12 @@ export function Dialog({
                       <h2 className="text-lg font-extrabold tracking-tight text-ink-900">{title}</h2>
                       {description && <p className="mt-0.5 text-sm text-ink-500">{description}</p>}
                     </div>
-                    <button type="button" onClick={() => setOpen(false)} className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-400 hover:bg-ink-100 hover:text-ink-700" aria-label="Close">
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+                      aria-label="Close"
+                    >
                       <X className="size-4" />
                     </button>
                   </div>
@@ -109,6 +115,8 @@ export function ActionButton({
   className,
   title,
   successMessage,
+  eta = 3,
+  pendingLabel = "Working…",
 }: {
   action: () => Promise<FormState | void>;
   children: ReactNode;
@@ -118,6 +126,9 @@ export function ActionButton({
   className?: string;
   title?: string;
   successMessage?: string;
+  /** Expected seconds of work, for the countdown shown while it runs. */
+  eta?: number;
+  pendingLabel?: string;
 }) {
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -137,8 +148,7 @@ export function ActionButton({
         });
       }}
     >
-      {pending && <LoaderCircle className="animate-spin" aria-hidden />}
-      {children}
+      {pending ? <Busy eta={eta} label={size === "xs" ? null : pendingLabel} /> : children}
     </button>
   );
 }

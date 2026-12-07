@@ -10,7 +10,7 @@ import { IconTile, buttonStyles } from "@/components/ui/primitives";
 export function MailTools({ canSend, defaultTo }: { canSend: boolean; defaultTo: string }) {
   return (
     <>
-      <ActionButton action={testMailConnection} variant="secondary" size="md" title="Log in to Gmail without sending anything">
+      <ActionButton action={testMailConnection} variant="secondary" size="md" title="Log in to Gmail without sending anything" eta={5} pendingLabel="Connecting…">
         <PlugZap /> Test connection
       </ActionButton>
       <Dialog
@@ -30,6 +30,8 @@ export function MailTools({ canSend, defaultTo }: { canSend: boolean; defaultTo:
         action={runFollowUpsNow}
         variant="primary"
         size="md"
+        eta={8}
+        pendingLabel="Sending follow-ups…"
         confirm="Send today's follow-up reminders to every merchandiser now? (The scheduled run will then skip today.)"
       >
         <SendHorizonal /> Send follow-ups now
@@ -47,7 +49,7 @@ function TestEmailForm({ defaultTo }: { defaultTo: string }) {
         <button type="button" onClick={close} className={buttonStyles("ghost")}>
           Cancel
         </button>
-        <SubmitButton pendingLabel="Sending…">
+        <SubmitButton pendingLabel="Sending…" eta={6}>
           <Send /> Send
         </SubmitButton>
       </div>

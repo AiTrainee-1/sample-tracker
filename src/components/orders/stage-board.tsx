@@ -69,8 +69,9 @@ function StageRow({ order, stage: s, today, mode, closed }: { order: OrderView; 
 
   return (
     <li
+      id={`stage-${s.key}`}
       className={cn(
-        "@container relative rounded-2xl border bg-white/85 p-3.5 transition-colors",
+        "@container relative scroll-mt-24 rounded-2xl border bg-white/85 p-3.5 transition-colors",
         s.parent && "ml-5 sm:ml-9",
         s.health === "overdue" ? "border-rose-200 bg-rose-50/40" : s.status === "in_progress" ? "border-sky-200 bg-sky-50/30" : "border-ink-100",
         group && "bg-ink-50/70",
@@ -81,7 +82,11 @@ function StageRow({ order, stage: s, today, mode, closed }: { order: OrderView; 
         <div className="flex min-w-0 flex-1 gap-3">
           {/* number dot */}
           <span
-            className={cn("mt-0.5 grid size-8 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold", outline ? "bg-white text-ink-500" : "text-white", s.health === "overdue" && "animate-pulse")}
+            className={cn(
+              "mt-0.5 grid size-8 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold",
+              outline ? "bg-white text-ink-500" : "text-white",
+              s.health === "overdue" && "animate-pulse",
+            )}
             style={outline ? { boxShadow: `inset 0 0 0 2px ${color}` } : { background: color }}
             aria-hidden
           >
@@ -167,7 +172,8 @@ function StageRow({ order, stage: s, today, mode, closed }: { order: OrderView; 
                 Bulk conversion: <b>{CONVERSION_META[order.conversion.status].label}</b>
                 {order.conversion.poNumber ? ` · PO ${order.conversion.poNumber}` : ""}
                 {order.conversion.reason ? ` · ${order.conversion.reason}` : ""}
-                {order.conversion.daysLeft !== null && (order.conversion.daysLeft >= 0 ? ` · ${order.conversion.daysLeft}d left in the 45-day window` : ` · ${-order.conversion.daysLeft}d past the window`)}
+                {order.conversion.daysLeft !== null &&
+                  (order.conversion.daysLeft >= 0 ? ` · ${order.conversion.daysLeft}d left in the 45-day window` : ` · ${-order.conversion.daysLeft}d past the window`)}
               </p>
             )}
 
@@ -223,7 +229,10 @@ function EditActions({ order, stage: s, today, closed }: { order: OrderView; sta
     return (
       <>
         {reached ? (
-          <Link href={`/conversion?o=${order.id}`} className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/15 hover:bg-emerald-100">
+          <Link
+            href={`/conversion?o=${order.id}`}
+            className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/15 hover:bg-emerald-100"
+          >
             <Repeat2 className="size-3.5" /> Bulk Conversion <ArrowUpRight className="size-3.5" />
           </Link>
         ) : (
@@ -298,4 +307,3 @@ export function StageLegend({ className }: { className?: string }) {
     </ul>
   );
 }
-

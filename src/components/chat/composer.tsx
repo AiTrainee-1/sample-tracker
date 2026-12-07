@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type MutableRefObject } from "react";
 import { CornerUpLeft, ImagePlus, LoaderCircle, Mic, SendHorizontal, Trash2, TriangleAlert, X } from "lucide-react";
+import { BusyDot } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { uploadFile } from "@/components/files/upload";
 import { Avatar } from "@/components/ui/primitives";
@@ -232,7 +233,9 @@ export function Composer({
       await recorder.start();
     } catch (error) {
       const name = (error as { name?: string }).name;
-      toast.error(name === "NotAllowedError" ? "Allow microphone access in the browser to record a voice note." : error instanceof Error ? error.message : "Could not start recording");
+      toast.error(
+        name === "NotAllowedError" ? "Allow microphone access in the browser to record a voice note." : error instanceof Error ? error.message : "Could not start recording",
+      );
     }
   };
 
@@ -268,7 +271,12 @@ export function Composer({
             <p className="font-bold text-ink-700">Replying to {replyTo.sender.name}</p>
             <p className="truncate text-ink-500">{messagePreview(replyTo)}</p>
           </div>
-          <button type="button" onClick={onCancelReply} className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-100 hover:text-ink-700" aria-label="Cancel reply">
+          <button
+            type="button"
+            onClick={onCancelReply}
+            className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+            aria-label="Cancel reply"
+          >
             <X className="size-4" />
           </button>
         </div>
@@ -348,7 +356,11 @@ export function Composer({
           />
           <div className="relative min-w-0 flex-1">
             {menu && matches.length > 0 && (
-              <ul className="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-full overflow-hidden rounded-2xl bg-white p-1 shadow-popover ring-1 ring-ink-200" role="listbox" aria-label="Mention someone">
+              <ul
+                className="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-full overflow-hidden rounded-2xl bg-white p-1 shadow-popover ring-1 ring-ink-200"
+                role="listbox"
+                aria-label="Mention someone"
+              >
                 {matches.map((p, i) => (
                   <li key={p.id} role="option" aria-selected={i === menu.index}>
                     <button
@@ -385,25 +397,33 @@ export function Composer({
           </div>
           {hasContent || uploading ? (
             <button
+              key="send"
               type="button"
               onClick={() => void submit()}
               disabled={sending || uploading}
-              className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand to-indigo-600 text-white shadow-lg shadow-brand/30 transition hover:brightness-110 disabled:opacity-60"
+              className="group grid size-10 shrink-0 animate-pop-in place-items-center rounded-full bg-gradient-to-br from-brand to-indigo-600 text-white shadow-lg shadow-brand/30 transition-transform hover:scale-105 hover:brightness-110 active:scale-95 disabled:opacity-80"
               aria-label="Send message"
               title={uploading ? "Waiting for photos to upload" : "Send (Enter)"}
             >
-              {sending || uploading ? <LoaderCircle className="size-4.5 animate-spin" /> : <SendHorizontal className="size-4.5" />}
+              {uploading ? (
+                <LoaderCircle className="size-4.5 animate-spin" />
+              ) : sending ? (
+                <BusyDot eta={2} />
+              ) : (
+                <SendHorizontal className="size-4.5 transition-transform group-hover:translate-x-0.5" />
+              )}
             </button>
           ) : (
             <button
+              key="voice"
               type="button"
               onClick={() => void startVoice()}
               disabled={sending}
-              className="grid size-10 shrink-0 place-items-center rounded-full bg-ink-900 text-white shadow-md transition hover:bg-ink-800 disabled:opacity-60"
+              className="grid size-10 shrink-0 animate-pop-in place-items-center rounded-full bg-ink-900 text-white shadow-md transition-colors hover:bg-ink-800 disabled:opacity-60"
               aria-label="Record a voice note"
               title="Record a voice note"
             >
-              {sending ? <LoaderCircle className="size-4.5 animate-spin" /> : <Mic className="size-4.5" />}
+              {sending ? <BusyDot eta={3} /> : <Mic className="size-4.5" />}
             </button>
           )}
         </div>

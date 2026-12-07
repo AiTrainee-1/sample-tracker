@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronLeft, ChevronRight, Download, Forward, LoaderCircle, Search, Users, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Download, Forward, Search, Users, X } from "lucide-react";
+import { Busy } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { forwardMessage } from "@/app/actions/chat";
 import { Avatar, buttonStyles } from "@/components/ui/primitives";
@@ -130,7 +131,13 @@ export function ForwardDialog({
   const options = useMemo(() => {
     const withRoom = new Set(rooms.map((r) => r.other?.id).filter(Boolean) as string[]);
     return [
-      ...rooms.map((r) => ({ key: `room:${r.id}`, title: r.title, hint: r.kind === "team" ? `${r.members} members` : roleLabel(r.other?.role ?? ""), team: r.kind === "team", tone: roleTone(r.other?.role ?? "") })),
+      ...rooms.map((r) => ({
+        key: `room:${r.id}`,
+        title: r.title,
+        hint: r.kind === "team" ? `${r.members} members` : roleLabel(r.other?.role ?? ""),
+        team: r.kind === "team",
+        tone: roleTone(r.other?.role ?? ""),
+      })),
       ...people.filter((p) => !withRoom.has(p.id)).map((p) => ({ key: `user:${p.id}`, title: p.name, hint: roleLabel(p.role), team: false, tone: roleTone(p.role) })),
     ];
   }, [rooms, people]);
@@ -198,7 +205,9 @@ export function ForwardDialog({
                   <span className="block truncate text-sm font-semibold text-ink-900">{o.title}</span>
                   <span className="block text-xs text-ink-500">{o.hint}</span>
                 </span>
-                <span className={cn("grid size-5 place-items-center rounded-md border-2 transition-colors", on ? "border-brand bg-brand text-white" : "border-ink-300")}>{on && <Check className="size-3.5" />}</span>
+                <span className={cn("grid size-5 place-items-center rounded-md border-2 transition-colors", on ? "border-brand bg-brand text-white" : "border-ink-300")}>
+                  {on && <Check className="size-3.5" />}
+                </span>
               </button>
             </li>
           );
@@ -207,7 +216,13 @@ export function ForwardDialog({
       <div className="flex items-center justify-between gap-3 border-t border-ink-100 px-5 py-3.5">
         <span className="text-xs text-ink-500">{picked.size ? `${picked.size} selected` : "Pick one or more chats"}</span>
         <button type="button" onClick={submit} disabled={!picked.size || pending} className={buttonStyles("primary", "sm")}>
-          {pending ? <LoaderCircle className="animate-spin" /> : <Forward />} Forward
+          {pending ? (
+            <Busy eta={2} label="Forwarding…" />
+          ) : (
+            <>
+              <Forward /> Forward
+            </>
+          )}
         </button>
       </div>
     </ChatModal>
@@ -234,7 +249,16 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: Attachme
   return createPortal(
     <AnimatePresence>
       {open && img && (
-        <motion.div className="fixed inset-0 z-[80] flex items-center justify-center bg-ink-950/90 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} role="dialog" aria-modal="true" aria-label="Photo">
+        <motion.div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-ink-950/90 p-4 backdrop-blur-sm"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={onClose}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photo"
+        >
           {/* eslint-disable-next-line @next/next/no-img-element -- streamed upload, not a static asset */}
           <img src={img.url} alt={img.name} className="max-h-[85dvh] max-w-[92vw] rounded-xl object-contain shadow-2xl" onClick={(e) => e.stopPropagation()} />
           <div className="absolute top-4 right-4 flex gap-2" onClick={(e) => e.stopPropagation()}>

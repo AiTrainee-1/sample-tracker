@@ -52,7 +52,7 @@ export function MailSettingsForm({ settings }: Props) {
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-ink-100 pt-4">
         <p className="mr-auto text-xs text-ink-400">Saving a new address or App Password also checks the Gmail login.</p>
-        <SubmitButton pendingLabel="Saving & checking…">
+        <SubmitButton pendingLabel="Saving & checking…" eta={6}>
           <Save /> Save settings
         </SubmitButton>
       </div>

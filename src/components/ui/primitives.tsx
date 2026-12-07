@@ -24,11 +24,14 @@ export function buttonStyles(variant: ButtonVariant = "primary", size: ButtonSiz
     }[size],
     {
       primary:
-        "bg-brand-gradient bg-[length:200%_100%] bg-left text-white shadow-[0_8px_20px_-8px_rgb(21_94_239/0.7)] hover:bg-right hover:shadow-[0_10px_24px_-8px_rgb(124_58_237/0.65)] focus-visible:ring-brand/25",
-      secondary: "border border-ink-200 bg-white text-ink-800 shadow-card hover:border-ink-300 hover:bg-ink-50 focus-visible:ring-brand/15",
+        "shine bg-brand-gradient bg-[length:200%_100%] bg-left text-white shadow-[0_8px_20px_-8px_rgb(21_94_239/0.7)] hover:-translate-y-px hover:bg-right hover:shadow-[0_14px_28px_-10px_rgb(124_58_237/0.7)] focus-visible:ring-brand/25",
+      secondary:
+        "border border-white/80 bg-white/75 text-ink-800 shadow-card ring-1 ring-ink-200/70 backdrop-blur hover:-translate-y-px hover:bg-white hover:ring-ink-300 focus-visible:ring-brand/15",
       ghost: "text-ink-600 hover:bg-ink-100 hover:text-ink-900 focus-visible:ring-brand/15",
-      danger: "bg-gradient-to-r from-rose-600 to-red-500 text-white shadow-[0_8px_20px_-8px_rgb(225_29_72/0.7)] hover:brightness-110 focus-visible:ring-rose-500/25",
-      success: "bg-gradient-to-r from-emerald-600 to-teal-500 text-white shadow-[0_8px_20px_-8px_rgb(5_150_105/0.7)] hover:brightness-110 focus-visible:ring-emerald-500/25",
+      danger:
+        "shine bg-gradient-to-r from-rose-600 to-red-500 text-white shadow-[0_8px_20px_-8px_rgb(225_29_72/0.7)] hover:-translate-y-px hover:brightness-110 focus-visible:ring-rose-500/25",
+      success:
+        "shine bg-gradient-to-r from-emerald-600 to-teal-500 text-white shadow-[0_8px_20px_-8px_rgb(5_150_105/0.7)] hover:-translate-y-px hover:brightness-110 focus-visible:ring-emerald-500/25",
       soft: "bg-brand/8 text-brand hover:bg-brand/14 focus-visible:ring-brand/15",
       dark: "bg-ink-900 text-white hover:bg-ink-800 focus-visible:ring-ink-500/25",
     }[variant],
@@ -36,12 +39,7 @@ export function buttonStyles(variant: ButtonVariant = "primary", size: ButtonSiz
   );
 }
 
-export function ButtonLink({
-  variant = "primary",
-  size = "md",
-  className,
-  ...props
-}: ComponentProps<typeof Link> & { variant?: ButtonVariant; size?: ButtonSize }) {
+export function ButtonLink({ variant = "primary", size = "md", className, ...props }: ComponentProps<typeof Link> & { variant?: ButtonVariant; size?: ButtonSize }) {
   return <Link className={buttonStyles(variant, size, className)} {...props} />;
 }
 
@@ -120,11 +118,7 @@ export function Badge({
   return (
     <span
       title={title}
-      className={cn(
-        "inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
-        TONE[tone].badge,
-        className,
-      )}
+      className={cn("inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset", TONE[tone].badge, className)}
     >
       {dot && (
         <span className="relative flex size-1.5 shrink-0">
@@ -195,7 +189,13 @@ export function StatTile({
 }) {
   const body = (
     <>
-      <div aria-hidden className={cn("pointer-events-none absolute -top-10 -right-10 size-32 rounded-full bg-gradient-to-br opacity-[0.13] blur-2xl transition-opacity duration-300 group-hover:opacity-25", TONE[tone].tile)} />
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute -top-10 -right-10 size-32 rounded-full bg-gradient-to-br opacity-[0.13] blur-2xl transition-opacity duration-300 group-hover:opacity-25",
+          TONE[tone].tile,
+        )}
+      />
       <div className="relative flex items-start justify-between gap-3">
         <p className="text-[12px] font-semibold text-ink-500">{label}</p>
         <IconTile name={icon} tone={tone} size="sm" className="transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6" />
@@ -203,7 +203,9 @@ export function StatTile({
       <div className="relative mt-2 font-mono text-[28px] leading-none font-bold tracking-tight text-ink-900 tabular-nums">{value}</div>
       <div className="relative mt-2 flex min-h-5 items-center gap-2 text-xs text-ink-500">
         {trend && (
-          <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-bold", trend.good ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700")}>
+          <span
+            className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-bold", trend.good ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700")}
+          >
             {trend.label}
           </span>
         )}
@@ -212,7 +214,7 @@ export function StatTile({
       </div>
     </>
   );
-  const cls = cn("glass-card group relative block h-full overflow-hidden p-4 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift", className);
+  const cls = cn("glass-card group relative block h-full overflow-hidden p-4", href && "hover-lift", className);
   return href ? (
     <Link href={href} className={cls}>
       {body}
@@ -251,7 +253,8 @@ export function ProgressBar({
         className={cn(
           "h-full rounded-full transition-[width] duration-700 ease-out",
           TONE[tone].bar,
-          striped && "animate-stripes bg-[length:16px_16px] bg-[linear-gradient(135deg,rgb(255_255_255/0.3)_25%,transparent_25%,transparent_50%,rgb(255_255_255/0.3)_50%,rgb(255_255_255/0.3)_75%,transparent_75%)]",
+          striped &&
+            "animate-stripes bg-[length:16px_16px] bg-[linear-gradient(135deg,rgb(255_255_255/0.3)_25%,transparent_25%,transparent_50%,rgb(255_255_255/0.3)_50%,rgb(255_255_255/0.3)_75%,transparent_75%)]",
         )}
         style={{ width: `${pct}%` }}
       />
@@ -288,19 +291,7 @@ export function RingGauge({ value, tone = "blue", size = 64, stroke = 7, childre
 
 /* ------------------------------------------------------------ empty state */
 
-export function EmptyState({
-  title,
-  description,
-  icon,
-  action,
-  className,
-}: {
-  title: string;
-  description?: ReactNode;
-  icon?: ReactNode;
-  action?: ReactNode;
-  className?: string;
-}) {
+export function EmptyState({ title, description, icon, action, className }: { title: string; description?: ReactNode; icon?: ReactNode; action?: ReactNode; className?: string }) {
   return (
     <div className={cn("flex flex-col items-center justify-center px-6 py-14 text-center", className)}>
       <div className="relative mb-4">

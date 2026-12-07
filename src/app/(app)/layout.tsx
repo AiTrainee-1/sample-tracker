@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { cookies } from "next/headers";
 import { Loader } from "@/components/brand/loader";
 import { AppShell } from "@/components/shell/app-shell";
 import { requireUser } from "@/lib/dal";
@@ -8,6 +9,7 @@ import { can, navFor, ROLE_INFO } from "@/lib/roles";
 async function Shell({ children }: { children: ReactNode }) {
   const user = await requireUser();
   const info = ROLE_INFO[user.role];
+  const collapsed = (await cookies()).get("ukt_sidebar")?.value === "1";
   return (
     <AppShell
       user={{
@@ -22,6 +24,7 @@ async function Shell({ children }: { children: ReactNode }) {
       }}
       nav={navFor(user.role)}
       today={formatWeekday(todayISO())}
+      collapsed={collapsed}
     >
       {children}
     </AppShell>

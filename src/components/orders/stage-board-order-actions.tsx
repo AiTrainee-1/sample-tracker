@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, LoaderCircle, RotateCcw, Trash2 } from "lucide-react";
+import { Ban, RotateCcw, Trash2 } from "lucide-react";
+import { Busy } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { cancelOrder, deleteOrder, reopenOrder } from "@/app/actions/orders";
 import { ActionButton, Dialog, useDialog } from "@/components/ui/dialog";
@@ -86,7 +87,13 @@ function CancelForm({ id }: { id: string }) {
           Keep it
         </button>
         <button type="submit" disabled={pending || reason.trim().length < 3} className={buttonStyles("danger", "sm")}>
-          {pending ? <LoaderCircle className="animate-spin" /> : <Ban />} Cancel order
+          {pending ? (
+            <Busy eta={3} label="Cancelling…" />
+          ) : (
+            <>
+              <Ban /> Cancel order
+            </>
+          )}
         </button>
       </div>
     </form>

@@ -20,7 +20,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en-IN" className={`${jakarta.variable} ${jetbrains.variable} h-full`}>
       <body className="min-h-full">
         {children}
-        <Toaster position="top-right" richColors closeButton toastOptions={{ className: "font-sans" }} />
+        {/* Frosted toasts along the bottom edge (styled in globals.css, .ukt-toast). */}
+        <Toaster
+          position="bottom-center"
+          closeButton
+          visibleToasts={4}
+          gap={10}
+          offset={24}
+          mobileOffset={{ bottom: 14, left: 12, right: 12 }}
+          toastOptions={{ className: "ukt-toast", duration: 4500 }}
+        />
       </body>
     </html>
   );

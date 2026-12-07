@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { LoaderCircle, Mail, MailWarning, Send, UserRound } from "lucide-react";
+import { Mail, MailWarning, Send, UserRound } from "lucide-react";
+import { Busy } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { askMerchandiser, mailReady } from "@/app/actions/mail";
 import { Dialog, useDialog } from "@/components/ui/dialog";
@@ -146,7 +147,9 @@ function AskForm({ orderId, orderCode, orderName, stageKey, stageName, merchandi
         {error ? (
           <p className="mt-1.5 text-xs font-medium text-rose-600">{error}</p>
         ) : (
-          <p className="mt-1.5 text-xs text-ink-400">The order and stage details (plan, actual dates, delays, last remark) are added to the email automatically. Replies come back to your email.</p>
+          <p className="mt-1.5 text-xs text-ink-400">
+            The order and stage details (plan, actual dates, delays, last remark) are added to the email automatically. Replies come back to your email.
+          </p>
         )}
       </div>
 
@@ -155,8 +158,14 @@ function AskForm({ orderId, orderCode, orderName, stageKey, stageName, merchandi
           Cancel
         </button>
         <button type="button" onClick={send} disabled={pending || !merchandiserName} className={cn(buttonStyles("primary"))}>
-          {pending ? <LoaderCircle className="animate-spin" aria-hidden /> : <Send aria-hidden />}
-          {pending ? "Sending…" : ready === false ? "Send in-app only" : "Send email"}
+          {pending ? (
+            <Busy eta={ready === false ? 2 : 6} label="Sending…" />
+          ) : (
+            <>
+              <Send aria-hidden />
+              {ready === false ? "Send in-app only" : "Send email"}
+            </>
+          )}
         </button>
       </div>
     </div>

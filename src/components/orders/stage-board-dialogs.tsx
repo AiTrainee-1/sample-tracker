@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { AlarmClock, CheckCheck, CircleCheck, Forward, LoaderCircle, MessageSquareText, Paperclip, RotateCcw, Trash2 } from "lucide-react";
+import { AlarmClock, CheckCheck, CircleCheck, Forward, MessageSquareText, Paperclip, RotateCcw, Trash2 } from "lucide-react";
+import { Busy } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { addRemark, attachStageFiles, markStageDone, recordDelay, removeStageFile, reopenStage } from "@/app/actions/stage-updates";
 import { FilePicker } from "@/components/files/file-picker";
@@ -52,7 +53,11 @@ export function DoneButton({ order, stage, today, size = "xs" }: Ctx) {
       size="md"
       title={`Mark "${stage.name}" done`}
       description={`${order.code} · ${order.name}`}
-      icon={<span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-lg [&_svg]:size-5"><CheckCheck /></span>}
+      icon={
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-lg [&_svg]:size-5">
+          <CheckCheck />
+        </span>
+      }
       trigger={
         <button type="button" className={buttonStyles("success", size)}>
           <CircleCheck /> Done
@@ -149,7 +154,11 @@ export function DelayButton({ order, stage, today, size = "xs" }: Ctx) {
       size="md"
       title={`Record delay · ${stage.name}`}
       description={`${order.code} · ${order.name}`}
-      icon={<span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-lg [&_svg]:size-5"><AlarmClock /></span>}
+      icon={
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-lg [&_svg]:size-5">
+          <AlarmClock />
+        </span>
+      }
       trigger={
         <button type="button" className={buttonStyles("danger", size)}>
           <AlarmClock /> Delay
@@ -171,7 +180,8 @@ function DelayForm({ order, stage, today }: Ctx) {
   return (
     <ActionForm action={recordDelay.bind(null, order.id, stage.key)} onSuccess={close} className="space-y-4">
       <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12.5px] text-rose-800">
-        Deadline was <b>{formatDate(stage.plannedEnd)}</b>, now {overdueBy} day{overdueBy === 1 ? "" : "s"} overdue. Record why, and how many more days it needs; then it can be marked done.
+        Deadline was <b>{formatDate(stage.plannedEnd)}</b>, now {overdueBy} day{overdueBy === 1 ? "" : "s"} overdue. Record why, and how many more days it needs; then it can be
+        marked done.
       </div>
       <TextareaField name="reason" label="Reason for the delay" required rows={3} placeholder="e.g. Yarn delivery delayed by supplier, dyeing shade rejected…" autoFocus />
       <ReasonDays days={days} setDays={setDays} min={Math.max(1, overdueBy)} />
@@ -186,7 +196,11 @@ function DelayForm({ order, stage, today }: Ctx) {
         )}
         {moved.length > 0 && (
           <p className="mt-1 text-ink-500">
-            {moved.length} later stage{moved.length === 1 ? "" : "s"} that follow it move by up to the same days: {moved.slice(0, 5).map((s) => s.name).join(", ")}
+            {moved.length} later stage{moved.length === 1 ? "" : "s"} that follow it move by up to the same days:{" "}
+            {moved
+              .slice(0, 5)
+              .map((s) => s.name)
+              .join(", ")}
             {moved.length > 5 ? ` and ${moved.length - 5} more` : ""}.
           </p>
         )}
@@ -233,7 +247,11 @@ export function RemarksButton({ order, stage, size = "xs", readOnly = false }: O
       size="md"
       title={`Remarks · ${stage.name}`}
       description={`${order.code} · ${order.name}`}
-      icon={<span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg [&_svg]:size-5"><MessageSquareText /></span>}
+      icon={
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-lg [&_svg]:size-5">
+          <MessageSquareText />
+        </span>
+      }
       trigger={
         <button type="button" className={buttonStyles("secondary", size)}>
           <MessageSquareText /> Remarks
@@ -306,7 +324,11 @@ export function CostingFilesButton({ order, stage, size = "xs", readOnly = false
       size="md"
       title="Costing sheet & documents"
       description={`${order.code} · ${order.name}`}
-      icon={<span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg [&_svg]:size-5"><Paperclip /></span>}
+      icon={
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg [&_svg]:size-5">
+          <Paperclip />
+        </span>
+      }
       trigger={
         <button type="button" className={buttonStyles("secondary", size)}>
           <Paperclip /> Files
@@ -325,7 +347,11 @@ function CostingFilesBody({ order, stage }: { order: OrderView; stage: StageView
   const [pending, start] = useTransition();
   const attach = () =>
     start(async () => {
-      const res = await attachStageFiles(order.id, stage.key, picked.map((f) => f.id));
+      const res = await attachStageFiles(
+        order.id,
+        stage.key,
+        picked.map((f) => f.id),
+      );
       if (res.ok) {
         toast.success(res.message ?? "Attached");
         setPicked([]);
@@ -360,8 +386,13 @@ function CostingFilesBody({ order, stage }: { order: OrderView; stage: StageView
       </div>
       <div className="flex justify-end">
         <button type="button" disabled={!picked.length || pending} onClick={attach} className={buttonStyles("primary", "sm")}>
-          {pending ? <LoaderCircle className="animate-spin" /> : <Paperclip />}
-          Attach {picked.length ? `${picked.length} file${picked.length === 1 ? "" : "s"}` : "files"}
+          {pending ? (
+            <Busy eta={3} label="Attaching…" />
+          ) : (
+            <>
+              <Paperclip /> Attach {picked.length ? `${picked.length} file${picked.length === 1 ? "" : "s"}` : "files"}
+            </>
+          )}
         </button>
       </div>
       <p className={cn("text-xs text-ink-400")}>Files upload as soon as you pick them; press Attach to add them to this stage.</p>

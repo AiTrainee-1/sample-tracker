@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
-import { ChevronLeft, ImagePlus, LoaderCircle, Trash2, Users } from "lucide-react";
+import { ChevronLeft, ImagePlus, Trash2, Users } from "lucide-react";
+import { Busy } from "@/components/ui/busy";
 import { toast } from "sonner";
 import { deleteMessage, markRead, openDirect, sendMessage, toggleReaction } from "@/app/actions/chat";
 import { Avatar, buttonStyles } from "@/components/ui/primitives";
@@ -61,9 +62,7 @@ function toggleLocal(reactions: ReactionView[], emoji: string, myName: string): 
   const hit = reactions.find((r) => r.emoji === emoji);
   if (!hit) return [...reactions, { emoji, count: 1, mine: true, names: [myName] }];
   if (hit.mine) {
-    return reactions
-      .map((r) => (r.emoji === emoji ? { ...r, count: r.count - 1, mine: false, names: r.names.filter((n) => n !== myName) } : r))
-      .filter((r) => r.count > 0);
+    return reactions.map((r) => (r.emoji === emoji ? { ...r, count: r.count - 1, mine: false, names: r.names.filter((n) => n !== myName) } : r)).filter((r) => r.count > 0);
   }
   return reactions.map((r) => (r.emoji === emoji ? { ...r, count: r.count + 1, mine: true, names: [...r.names, myName] } : r));
 }
@@ -276,9 +275,7 @@ export function ChatApp({
       }
       setReplyTo(null);
       putMessage(res.message);
-      setRooms((list) =>
-        sortRooms(list.map((r) => (r.id === roomId ? { ...r, lastMessageAt: res.message.createdAt, lastMessagePreview: messagePreview(res.message) } : r))),
-      );
+      setRooms((list) => sortRooms(list.map((r) => (r.id === roomId ? { ...r, lastMessageAt: res.message.createdAt, lastMessagePreview: messagePreview(res.message) } : r))));
       return true;
     } catch {
       toast.error("Could not send — check your connection and try again.");
@@ -387,7 +384,12 @@ export function ChatApp({
         aria-label={room ? `Chat: ${room.title}` : "Chat"}
       >
         <header className="flex items-center gap-3 border-b border-ink-100 bg-white/85 px-3 py-2.5 backdrop-blur md:px-5 md:py-3">
-          <button type="button" onClick={backToList} className="grid size-9 place-items-center rounded-xl text-ink-500 hover:bg-ink-100 hover:text-ink-800 md:hidden" aria-label="Back to chats">
+          <button
+            type="button"
+            onClick={backToList}
+            className="grid size-9 place-items-center rounded-xl text-ink-500 hover:bg-ink-100 hover:text-ink-800 md:hidden"
+            aria-label="Back to chats"
+          >
             <ChevronLeft className="size-5" />
           </button>
           {room?.kind === "direct" ? (
@@ -474,8 +476,13 @@ export function ChatApp({
             Cancel
           </button>
           <button type="button" onClick={() => void confirmDelete()} disabled={busyDelete} className={buttonStyles("danger", "sm")}>
-            {busyDelete ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
-            Delete
+            {busyDelete ? (
+              <Busy eta={2} label="Deleting…" />
+            ) : (
+              <>
+                <Trash2 /> Delete
+              </>
+            )}
           </button>
         </div>
       </ChatModal>

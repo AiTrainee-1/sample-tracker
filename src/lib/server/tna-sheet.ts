@@ -1,20 +1,11 @@
 import "server-only";
 // Builds the TNA sheet (MD and admin) from what the merchandisers have entered.
 import { seriesColor } from "@/components/charts/palette";
-import type { TnaColumn, TnaData, TnaOrder } from "@/components/md/tna/model";
+import { TNA_SCOPES, type TnaColumn, type TnaData, type TnaOrder, type TnaScope } from "@/components/md/tna/model";
 import { CONFIRMATION_STAGE, CONVERSION_META, FABRIC_TYPES, ORDER_STATE_META, SAMPLE_CATEGORIES, STAGE_DEF, STAGE_LIBRARY } from "@/lib/domain";
 import { getToday } from "@/lib/server/data";
 import { loadOrders } from "@/lib/server/orders";
 import type { BuyerRef, OrderView, PersonRef } from "@/lib/types";
-
-export const TNA_SCOPES = [
-  { value: "development", label: "In development" },
-  { value: "late", label: "Delayed / overdue" },
-  { value: "conversion", label: "Awaiting conversion" },
-  { value: "decided", label: "Completed / decided" },
-  { value: "all", label: "All" },
-] as const;
-export type TnaScope = (typeof TNA_SCOPES)[number]["value"];
 
 /** Open order that has an overdue stage, a recorded delay or a later finish than first planned. */
 export const isLate = (o: OrderView) => !isClosed(o) && (o.overdueCount > 0 || o.delayCount > 0 || o.slipDays > 0);
@@ -137,6 +128,7 @@ export function toTnaOrder(o: OrderView): TnaOrder {
       number: s.number,
       parent: s.parent,
       isLeaf: s.isLeaf,
+      after: s.after,
       afterNames: s.afterNames,
       days: s.days,
       minDays: s.minDays,
@@ -157,10 +149,12 @@ export function toTnaOrder(o: OrderView): TnaOrder {
       by: s.updatedByName,
       at: s.updatedAt,
     })),
+    scopes: TNA_SCOPES.filter((t) => inScope(o, t.value)).map((t) => t.value),
   };
 }
 
-export async function loadTnaSheet(opts: { scope: TnaScope; buyerId?: string; merchandiserId?: string; q?: string }) {
+/** Every sample order with its TNA. The board filters (scope, buyer, merchandiser, search) in the browser. */
+export async function loadTnaSheet() {
   const orders = await loadOrders({}, { withQueries: true });
 
   const buyers = new Map<string, BuyerRef>();
@@ -170,23 +164,11 @@ export async function loadTnaSheet(opts: { scope: TnaScope; buyerId?: string; me
     if (o.merchandiser) merchandisers.set(o.merchandiser.id, o.merchandiser);
   }
 
-  const q = opts.q?.trim().toLowerCase();
-  const matches = (o: OrderView) =>
-    (!opts.buyerId || o.buyer.id === opts.buyerId) &&
-    (!opts.merchandiserId || o.merchandiser?.id === opts.merchandiserId) &&
-    (!q || [o.code, o.name, o.style, o.ioNumber, o.color, o.season, o.buyer.name, o.buyer.code, o.location, o.merchandiser?.name ?? ""].some((v) => v.toLowerCase().includes(q)));
-
-  const base = orders.filter(matches);
-  const counts = Object.fromEntries(TNA_SCOPES.map((t) => [t.value, base.filter((o) => inScope(o, t.value)).length])) as Record<TnaScope, number>;
-  const shown = base
-    .filter((o) => inScope(o, opts.scope))
-    .sort((a, b) => a.buyer.name.localeCompare(b.buyer.name) || a.orderDate.localeCompare(b.orderDate) || a.code.localeCompare(b.code));
-
-  const data: TnaData = { today: getToday(), orders: shown.map(toTnaOrder), columns: buildColumns(shown) };
+  const sorted = [...orders].sort((a, b) => a.buyer.name.localeCompare(b.buyer.name) || a.orderDate.localeCompare(b.orderDate) || a.code.localeCompare(b.code));
+  const data: TnaData = { today: getToday(), orders: sorted.map(toTnaOrder), columns: buildColumns(sorted) };
   return {
     data,
-    counts,
-    buyers: [...buyers.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    merchandisers: [...merchandisers.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    buyers: [...buyers.values()].sort((a, b) => a.name.localeCompare(b.name)).map((b) => ({ id: b.id, name: b.name })),
+    merchandisers: [...merchandisers.values()].sort((a, b) => a.name.localeCompare(b.name)).map((m) => ({ id: m.id, name: m.name })),
   };
 }

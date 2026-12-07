@@ -20,11 +20,18 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
         </span>
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-[15px] font-bold text-ink-900">
-            Demo data {loaded ? <Badge tone="violet" dot pulse>Loaded</Badge> : <Badge tone="slate">Not loaded</Badge>}
+            Demo data{" "}
+            {loaded ? (
+              <Badge tone="violet" dot pulse>
+                Loaded
+              </Badge>
+            ) : (
+              <Badge tone="slate">Not loaded</Badge>
+            )}
           </h2>
           <p className="mt-0.5 text-xs text-ink-500">
-            Fictional buyers and sample orders at every stage (with delays, remarks and bulk-conversion outcomes), team chat and notifications, so every screen has
-            something to show. Each record is flagged and removed together.
+            Fictional buyers and sample orders at every stage (with delays, remarks and bulk-conversion outcomes), team chat and notifications, so every screen has something to
+            show. Each record is flagged and removed together.
           </p>
         </div>
       </div>
@@ -42,7 +49,8 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
           {accounts.length > 0 && (
             <div className="relative mt-4 rounded-2xl bg-ink-950 p-4 text-slate-200 ring-1 ring-white/10">
               <p className="mb-2 flex items-center gap-2 text-xs font-bold tracking-wider text-slate-400 uppercase">
-                <KeyRound className="size-3.5" /> Demo sign-ins · password <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[12px] text-amber-200 normal-case">{DEMO_PASSWORD}</code>
+                <KeyRound className="size-3.5" /> Demo sign-ins · password{" "}
+                <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[12px] text-amber-200 normal-case">{DEMO_PASSWORD}</code>
               </p>
               <ul className="grid gap-y-1 text-[12.5px]">
                 {accounts.map((a) => (
@@ -62,6 +70,8 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
             <ActionButton
               action={removeDemo}
               variant="danger"
+              eta={6}
+              pendingLabel="Removing…"
               confirm="Remove every demo record (demo users, buyers, sample orders, their chat messages, notifications, emails and activity)? Your own data is not touched."
             >
               <Trash2 /> Remove demo data
@@ -70,8 +80,10 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
         </>
       ) : (
         <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-ink-500">Adds an MD and three merchandisers, 6 buyers and about 30 sample orders from the last few months, plus team chat. Takes a few seconds.</p>
-          <ActionButton action={loadDemo} variant="primary" confirm="Load the demo dataset? It can be removed again with one click.">
+          <p className="text-xs text-ink-500">
+            Adds an MD and three merchandisers, 6 buyers and about 30 sample orders from the last few months, plus team chat. Takes a few seconds.
+          </p>
+          <ActionButton action={loadDemo} variant="primary" confirm="Load the demo dataset? It can be removed again with one click." eta={15} pendingLabel="Loading demo data…">
             <Sparkles /> Load demo data
           </ActionButton>
         </div>

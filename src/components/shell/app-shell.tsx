@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, CalendarDays, LogOut, Menu, Search, X } from "lucide-react";
+import { Bell, CalendarDays, ChevronsLeft, LogOut, Menu, Search, X } from "lucide-react";
 import { logout } from "@/app/actions/auth";
 import { Monogram, Wordmark } from "@/components/brand/logo";
 import { Icon } from "@/components/ui/icon";
@@ -38,25 +38,45 @@ function isActive(pathname: string, href: string, exact?: boolean) {
 /** Picks the single best-matching nav item (longest href) so nested routes highlight one entry. */
 function activeHref(pathname: string, nav: NavSection[]) {
   let best: string | null = null;
-  for (const s of nav)
-    for (const i of s.items)
-      if (isActive(pathname, i.href, i.exact) && (!best || i.href.length > best.length)) best = i.href;
+  for (const s of nav) for (const i of s.items) if (isActive(pathname, i.href, i.exact) && (!best || i.href.length > best.length)) best = i.href;
   return best;
 }
 
-function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: ShellUser; nav: NavSection[]; onNavigate?: () => void; layoutKey: string; pulse: Pulse }) {
+function SidebarContent({
+  user,
+  nav,
+  onNavigate,
+  layoutKey,
+  pulse,
+  compact = false,
+}: {
+  user: ShellUser;
+  nav: NavSection[];
+  onNavigate?: () => void;
+  layoutKey: string;
+  pulse: Pulse;
+  /** Icons only (the minimised desktop sidebar). */
+  compact?: boolean;
+}) {
   const pathname = usePathname();
   const active = activeHref(pathname, nav);
 
   return (
     <div className="flex h-full flex-col">
       {/* Brand */}
-      <Link href={user.home} onClick={onNavigate} className="group/brand flex items-center gap-3 px-5 pt-6 pb-5 outline-none">
-        <span className="relative">
+      <Link
+        href={user.home}
+        onClick={onNavigate}
+        title={compact ? `${user.portal} home` : undefined}
+        className={cn("group/brand flex items-center gap-3 pt-6 pb-5 outline-none", compact ? "justify-center px-0" : "px-5")}
+      >
+        <span className="relative shrink-0">
           <span aria-hidden className="absolute inset-0 rounded-full bg-sky-400/40 opacity-0 blur-md transition-opacity duration-300 group-hover/brand:opacity-100" />
-          <Monogram className="relative w-12 drop-shadow-[0_4px_10px_rgba(35,160,216,0.45)] transition-transform duration-300 group-hover/brand:scale-105" />
+          <Monogram
+            className={cn("relative drop-shadow-[0_4px_10px_rgba(35,160,216,0.45)] transition-transform duration-300 group-hover/brand:scale-105", compact ? "w-11" : "w-12")}
+          />
         </span>
-        <span className="min-w-0">
+        <span className={cn("min-w-0", compact && "hidden")}>
           <Wordmark tone="light" className="w-[104px]" />
           <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[9.5px] font-bold tracking-[0.12em] text-sky-200 uppercase ring-1 ring-white/10">
             <span className="size-1 rounded-full bg-sky-300" aria-hidden />
@@ -65,13 +85,17 @@ function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: She
         </span>
       </Link>
 
-      <div className="mx-5 h-px bg-gradient-to-r from-white/0 via-white/15 to-white/0" />
+      <div className={cn("h-px bg-gradient-to-r from-white/0 via-white/15 to-white/0", compact ? "mx-3" : "mx-5")} />
 
       {/* Navigation */}
-      <nav className="scroll-dark flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
-        {nav.map((section) => (
-          <div key={section.title} className="mb-5">
-            <p className="mb-1.5 px-3 text-[10px] font-bold tracking-[0.16em] text-slate-400/80 uppercase">{section.title}</p>
+      <nav className={cn("scroll-dark flex-1 overflow-x-hidden overflow-y-auto py-4", compact ? "px-3" : "px-3")} aria-label="Main">
+        {nav.map((section, si) => (
+          <div key={section.title} className={compact ? "mb-3" : "mb-5"}>
+            {compact ? (
+              si > 0 && <div className="mx-2 mb-3 h-px bg-white/10" aria-hidden />
+            ) : (
+              <p className="mb-1.5 px-3 text-[10px] font-bold tracking-[0.16em] text-slate-400/80 uppercase">{section.title}</p>
+            )}
             <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const on = item.href === active;
@@ -82,8 +106,11 @@ function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: She
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={on ? "page" : undefined}
+                      title={compact ? (count > 0 ? `${item.label} (${count})` : item.label) : undefined}
+                      aria-label={compact ? item.label : undefined}
                       className={cn(
-                        "group relative flex items-center gap-3 rounded-xl px-2.5 py-2 text-[13.5px] font-medium transition-colors duration-200",
+                        "group relative flex items-center gap-3 rounded-xl py-2 text-[13.5px] font-medium transition-colors duration-200",
+                        compact ? "justify-center px-0" : "px-2.5",
                         on ? "text-white" : "text-slate-300 hover:bg-white/[0.06] hover:text-white",
                       )}
                     >
@@ -110,8 +137,9 @@ function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: She
                       >
                         <Icon name={item.icon} />
                       </span>
-                      <span className="relative truncate">{item.label}</span>
-                      {count > 0 && (
+                      {!compact && <span className="relative truncate">{item.label}</span>}
+                      {count > 0 && compact && <span className="absolute top-1 right-2 size-2.5 rounded-full bg-rose-500 ring-2 ring-navy-950" aria-label={`${count} unread`} />}
+                      {count > 0 && !compact && (
                         <span
                           className="relative ml-auto min-w-5 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-1.5 py-0.5 text-center font-mono text-[10.5px] leading-none font-bold text-white shadow-[0_4px_10px_-4px_rgb(244_63_94/0.8)]"
                           aria-label={`${count} unread`}
@@ -129,19 +157,34 @@ function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: She
       </nav>
 
       {/* User */}
-      <div className="border-t border-white/10 p-3">
-        <div className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-2.5 ring-1 ring-white/[0.06]">
-          <span className={cn("grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br text-xs font-bold text-white ring-2 ring-white/15", TONE[user.tone].tile)}>
+      <div className={cn("border-t border-white/10", compact ? "p-2" : "p-3")}>
+        <div className={cn("flex items-center rounded-xl bg-white/[0.05] ring-1 ring-white/[0.06]", compact ? "flex-col gap-2 px-1 py-2.5" : "gap-3 p-2.5")}>
+          <Link
+            href="/account"
+            onClick={onNavigate}
+            title={compact ? `${user.name} · ${user.roleLabel}` : "My account"}
+            className={cn(
+              "grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br text-xs font-bold text-white ring-2 ring-white/15 transition-transform hover:scale-105",
+              TONE[user.tone].tile,
+            )}
+          >
             {user.name
               .split(/\s+/)
               .slice(0, 2)
               .map((p) => p[0]?.toUpperCase())
               .join("")}
-          </span>
-          <Link href="/account" onClick={onNavigate} className="min-w-0 flex-1 rounded-md outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-400/50" title="My account">
-            <p className="truncate text-[13px] font-semibold text-white">{user.name}</p>
-            <p className="truncate text-[11px] text-slate-400">{user.roleLabel}</p>
           </Link>
+          {!compact && (
+            <Link
+              href="/account"
+              onClick={onNavigate}
+              className="min-w-0 flex-1 rounded-md outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-400/50"
+              title="My account"
+            >
+              <p className="truncate text-[13px] font-semibold text-white">{user.name}</p>
+              <p className="truncate text-[11px] text-slate-400">{user.roleLabel}</p>
+            </Link>
+          )}
           <form action={logout}>
             <button
               type="submit"
@@ -183,8 +226,27 @@ function SearchBox({ className }: { className?: string }) {
   );
 }
 
-export function AppShell({ user, nav, today, children }: { user: ShellUser; nav: NavSection[]; today: string; children: ReactNode }) {
+export function AppShell({
+  user,
+  nav,
+  today,
+  collapsed: initialCollapsed = false,
+  children,
+}: {
+  user: ShellUser;
+  nav: NavSection[];
+  today: string;
+  /** The desktop sidebar starts minimised (remembered in the ukt_sidebar cookie). */
+  collapsed?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
+  const toggleSidebar = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    document.cookie = `ukt_sidebar=${next ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`;
+  };
   const pathname = usePathname();
   const pulse = usePulse(user.features.chat || user.features.notifications, pathname);
 
@@ -207,16 +269,36 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
     };
   }, [open]);
 
+  // Full-height workspaces (the TNA board) get a slim frame and no footer.
+  const fullBleed = pathname === "/md/tna";
   return (
     <div className="app-canvas min-h-dvh">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] overflow-hidden bg-gradient-to-b from-navy-900 via-navy-950 to-[#050a16] lg:block">
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-30 hidden overflow-hidden bg-gradient-to-b from-navy-900 via-navy-950 to-[#050a16] shadow-[8px_0_40px_-20px_rgb(7_14_29/0.6)] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:block",
+          collapsed ? "w-[84px]" : "w-[264px]",
+        )}
+      >
         <div aria-hidden className="pointer-events-none absolute -top-24 -left-24 size-72 rounded-full bg-sky-500/20 blur-3xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-24 -right-28 size-72 rounded-full bg-violet-600/20 blur-3xl" />
         <div className="relative h-full">
-          <SidebarContent user={user} nav={nav} layoutKey="desk" pulse={pulse} />
+          <SidebarContent user={user} nav={nav} layoutKey="desk" pulse={pulse} compact={collapsed} />
         </div>
       </aside>
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-label={collapsed ? "Expand sidebar" : "Minimise sidebar"}
+        aria-expanded={!collapsed}
+        title={collapsed ? "Expand sidebar" : "Minimise sidebar"}
+        className={cn(
+          "fixed top-[30px] z-40 hidden size-7 place-items-center rounded-full border border-white/80 bg-white/90 text-ink-600 shadow-[0_6px_16px_-6px_rgb(16_24_40/0.5)] backdrop-blur transition-[left,transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-110 hover:text-brand active:scale-95 lg:grid",
+          collapsed ? "left-[70px]" : "left-[250px]",
+        )}
+      >
+        <ChevronsLeft className={cn("size-4 transition-transform duration-300", collapsed && "rotate-180")} />
+      </button>
 
       {/* Mobile drawer */}
       <AnimatePresence>
@@ -250,9 +332,9 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
         )}
       </AnimatePresence>
 
-      <div className="flex min-h-dvh flex-col lg:pl-[264px]">
+      <div className={cn("flex min-h-dvh flex-col transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]", collapsed ? "lg:pl-[84px]" : "lg:pl-[264px]")}>
         {/* Top bar */}
-        <header className="sticky top-0 z-20 border-b border-white/60 bg-white/65 backdrop-blur-xl">
+        <header className="glass sticky top-0 z-20 border-b border-white/70 shadow-[0_1px_0_0_rgb(16_24_40/0.03)]">
           <div className="flex h-14 items-center gap-3 px-4 md:px-8">
             <button onClick={() => setOpen(true)} className="relative grid size-9 place-items-center rounded-xl text-ink-600 hover:bg-ink-100 lg:hidden" aria-label="Open menu">
               <Menu className="size-5" />
@@ -290,9 +372,9 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
         </header>
 
         {/* The chat fills the viewport: no page padding on phones and no footer. */}
-        <main className={cn("flex-1", pathname === "/chat" ? "md:px-8 md:py-6" : "px-4 py-6 md:px-8 md:py-8")}>{children}</main>
+        <main className={cn("flex-1", pathname === "/chat" ? "md:px-8 md:py-6" : fullBleed ? "px-3 py-3 md:px-5 md:py-5" : "px-4 py-6 md:px-8 md:py-8")}>{children}</main>
 
-        {pathname !== "/chat" && <footer className="px-4 pb-6 text-[11px] text-ink-400 md:px-8">UK Textiles · Sample Tracker</footer>}
+        {pathname !== "/chat" && !fullBleed && <footer className="px-4 pb-6 text-[11px] text-ink-400 md:px-8">UK Textiles · Sample Tracker</footer>}
       </div>
     </div>
   );

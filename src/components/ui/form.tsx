@@ -3,10 +3,10 @@
 import { createContext, useActionState, useContext, useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/format";
 import type { FormState } from "@/lib/validations";
+import { Busy } from "./busy";
 import { buttonStyles, type ButtonSize, type ButtonVariant } from "./primitives";
 
 type Ctx = { state: FormState; pending: boolean };
@@ -25,6 +25,7 @@ export function ActionForm({
   className,
   onSuccess,
   toastSuccess = true,
+  toastError = true,
   id,
 }: {
   action: FormAction;
@@ -32,6 +33,8 @@ export function ActionForm({
   className?: string;
   onSuccess?: (state: FormState) => void;
   toastSuccess?: boolean;
+  /** Off when the form already shows its error inline (FormMessage) and a toast would repeat it. */
+  toastError?: boolean;
   id?: string;
 }) {
   const router = useRouter();
@@ -43,7 +46,7 @@ export function ActionForm({
     if (next.ok) {
       if (next.message && toastSuccess) toast.success(next.message);
       if (next.redirectTo) router.push(next.redirectTo);
-    } else if (next.message) {
+    } else if (next.message && toastError) {
       toast.error(next.message);
     }
     return next;
@@ -85,7 +88,23 @@ function useField(name: string, defaultValue?: string | number | null) {
   return { error, value: refill ?? (defaultValue === null || defaultValue === undefined ? undefined : String(defaultValue)) };
 }
 
-export function Field({ label, name, hint, error, required, children, className }: { label: string; name: string; hint?: ReactNode; error?: string; required?: boolean; children: ReactNode; className?: string }) {
+export function Field({
+  label,
+  name,
+  hint,
+  error,
+  required,
+  children,
+  className,
+}: {
+  label: string;
+  name: string;
+  hint?: ReactNode;
+  error?: string;
+  required?: boolean;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <div className={cn("min-w-0", className)}>
       <label htmlFor={name} className="mb-1.5 flex items-center gap-1 text-[13px] font-semibold text-ink-700">
@@ -143,14 +162,7 @@ export function SelectField({ name, label, hint, defaultValue, options, placehol
   const { error, value } = useField(name, defaultValue);
   return (
     <Field label={label} name={name} hint={hint} error={error} required={required} className={fieldClassName}>
-      <select
-        id={name}
-        name={name}
-        defaultValue={value ?? ""}
-        aria-invalid={!!error}
-        className={controlClass(!!error, cn("h-10 cursor-pointer pr-8", className))}
-        {...props}
-      >
+      <select id={name} name={name} defaultValue={value ?? ""} aria-invalid={!!error} className={controlClass(!!error, cn("h-10 cursor-pointer pr-8", className))} {...props}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -174,15 +186,7 @@ export function TextareaField({ name, label, hint, defaultValue, required, class
   const { error, value } = useField(name, defaultValue);
   return (
     <Field label={label} name={name} hint={hint} error={error} required={required} className={fieldClassName}>
-      <textarea
-        id={name}
-        name={name}
-        rows={rows}
-        defaultValue={value}
-        aria-invalid={!!error}
-        className={controlClass(!!error, cn("py-2.5", className))}
-        {...props}
-      />
+      <textarea id={name} name={name} rows={rows} defaultValue={value} aria-invalid={!!error} className={controlClass(!!error, cn("py-2.5", className))} {...props} />
     </Field>
   );
 }
@@ -220,12 +224,15 @@ export function SubmitButton({
   value,
   formAction,
   disabled,
+  eta = 3,
 }: {
   children: ReactNode;
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
   pendingLabel?: string;
+  /** Expected seconds of work, for the countdown shown while it runs. */
+  eta?: number;
   name?: string;
   value?: string;
   formAction?: (formData: FormData) => void | Promise<void>;
@@ -234,8 +241,7 @@ export function SubmitButton({
   const { pending } = useFormStatus();
   return (
     <button type="submit" name={name} value={value} formAction={formAction} disabled={pending || disabled} className={buttonStyles(variant, size, className)}>
-      {pending && <LoaderCircle className="animate-spin" aria-hidden />}
-      {pending && pendingLabel ? pendingLabel : children}
+      {pending ? <Busy eta={eta} label={pendingLabel ?? "Working…"} /> : children}
     </button>
   );
 }
