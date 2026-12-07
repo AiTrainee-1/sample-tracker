@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/user";
 import { readSession } from "@/lib/session";
-import { can, ROLE_INFO, type Permission, type Role } from "@/lib/roles";
+import { can, isRole, ROLE_INFO, type Permission, type Role } from "@/lib/roles";
 import { isObjectId } from "@/lib/validations";
 
 /** The narrow user object that is safe to pass around (never the password hash). */
@@ -27,7 +27,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 
   await connectDB();
   const user = await User.findById(session.userId).select("name username role active isSystemAdmin").lean();
-  if (!user || !user.active) return null;
+  if (!user || !user.active || !isRole(user.role)) return null;
 
   return { id: String(user._id), name: user.name, username: user.username, role: user.role, isSystemAdmin: !!user.isSystemAdmin };
 });

@@ -23,8 +23,8 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
             Demo data {loaded ? <Badge tone="violet" dot pulse>Loaded</Badge> : <Badge tone="slate">Not loaded</Badge>}
           </h2>
           <p className="mt-0.5 text-xs text-ink-500">
-            Fictional buyers, styles, samples at every stage, tailors and 45 days of production, so every dashboard has something to show. Each record is flagged and
-            removed together.
+            Fictional buyers and sample orders at every stage (with delays, remarks and bulk-conversion outcomes), team chat and notifications, so every screen has
+            something to show. Each record is flagged and removed together.
           </p>
         </div>
       </div>
@@ -62,7 +62,7 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
             <ActionButton
               action={removeDemo}
               variant="danger"
-              confirm="Remove every demo record (buyers, styles, samples, tailors, production, demo users and their activity)? Your own data is not touched."
+              confirm="Remove every demo record (demo users, buyers, sample orders, their chat messages, notifications, emails and activity)? Your own data is not touched."
             >
               <Trash2 /> Remove demo data
             </ActionButton>
@@ -70,7 +70,7 @@ export function DemoPanel({ counts, accounts }: { counts: DemoCounts; accounts: 
         </>
       ) : (
         <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-ink-500">Adds 7 buyers with their styles and samples, a tailor team with production history, and one demo user per role. Takes a few seconds.</p>
+          <p className="text-xs text-ink-500">Adds an MD and three merchandisers, 6 buyers and about 30 sample orders from the last few months, plus team chat. Takes a few seconds.</p>
           <ActionButton action={loadDemo} variant="primary" confirm="Load the demo dataset? It can be removed again with one click.">
             <Sparkles /> Load demo data
           </ActionButton>

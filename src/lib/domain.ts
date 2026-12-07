@@ -1,27 +1,10 @@
-// Shared domain vocabulary for the UK Textiles sample room.
+// Shared domain vocabulary for the UK Textiles sample tracker.
 // Pure data, safe to import from server, client and proxy code.
 
 export const APP_NAME = "Sample Tracker";
 export const COMPANY_NAME = "UK Textiles";
 export const SESSION_COOKIE = "ukt_sample_session";
 export const PAGE_SIZE = 25;
-
-/* -------------------------------------------------------------------------- */
-/* Departments: where a sample physically is while a stage is open.            */
-/* -------------------------------------------------------------------------- */
-
-export const DEPARTMENT_KEYS = [
-  "merchandising",
-  "pattern",
-  "fabric",
-  "cutting",
-  "embellishment",
-  "stitching",
-  "quality",
-  "finishing",
-  "dispatch",
-] as const;
-export type DepartmentKey = (typeof DEPARTMENT_KEYS)[number];
 
 /** Tone names map to Tailwind colour families in components/ui/tone.ts. */
 export type Tone =
@@ -37,205 +20,199 @@ export type Tone =
   | "teal"
   | "slate";
 
-export const DEPARTMENTS: Record<DepartmentKey, { label: string; location: string; icon: string; tone: Tone }> = {
-  merchandising: { label: "Merchandising", location: "Merchandising desk", icon: "ClipboardList", tone: "violet" },
-  pattern: { label: "Pattern Room", location: "Pattern room", icon: "Ruler", tone: "indigo" },
-  fabric: { label: "Fabric & Yarn", location: "Knitting / dyeing / compacting", icon: "Layers", tone: "sky" },
-  cutting: { label: "Cutting", location: "Cutting table", icon: "Scissors", tone: "amber" },
-  embellishment: { label: "Print & Embroidery", location: "Printing / embroidery unit", icon: "Palette", tone: "pink" },
-  stitching: { label: "Sample Room", location: "Sample room (stitching)", icon: "Shirt", tone: "blue" },
-  quality: { label: "Quality Check", location: "QC table", icon: "BadgeCheck", tone: "emerald" },
-  finishing: { label: "Ironing & Packing", location: "Finishing section", icon: "Package", tone: "teal" },
-  dispatch: { label: "Dispatch", location: "Dispatch / courier", icon: "Truck", tone: "orange" },
-};
+export const CURRENCIES = ["USD", "EUR", "GBP", "INR"] as const;
+export type Currency = (typeof CURRENCIES)[number];
 
 /* -------------------------------------------------------------------------- */
-/* Stage route (TNA) for a knit sample in Tiruppur.                            */
-/* The live list is the StageTemplate collection (admin editable); these are   */
-/* the defaults it is seeded from.                                             */
+/* Sample categories                                                           */
 /* -------------------------------------------------------------------------- */
 
-export type StageDefault = {
+export const SAMPLE_CATEGORIES = {
+  proto: { label: "Proto", hint: "First development sample", min: 3, max: 7 },
+  sms: { label: "SMS", hint: "Salesman samples for the buyer's sales team", min: 15, max: 20 },
+} as const;
+export type SampleCategory = keyof typeof SAMPLE_CATEGORIES;
+export const SAMPLE_CATEGORY_KEYS = Object.keys(SAMPLE_CATEGORIES) as [SampleCategory, ...SampleCategory[]];
+
+export const FABRIC_TYPES = {
+  regular: { label: "Regular fabric", min: 8, max: 10 },
+  special: { label: "Special fabric", min: 15, max: 18 },
+} as const;
+export type FabricType = keyof typeof FABRIC_TYPES;
+export const FABRIC_TYPE_KEYS = Object.keys(FABRIC_TYPES) as [FabricType, ...FabricType[]];
+
+/* -------------------------------------------------------------------------- */
+/* Stage library: the 19 default stages offered on every new sample order.    */
+/*                                                                            */
+/*  after   = the stages whose completion this stage is timed from ("latest   */
+/*            of"); [] = the sample order date.                                */
+/*  min/max = the timeline range in days; the deadline uses `max`.             */
+/*  fabric  = timeline comes from the fabric type (regular 8-10, special       */
+/*            15-18 days).                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type StageRole = "group" | "costing" | "confirmation";
+
+export type StageDef = {
   key: string;
   name: string;
-  department: DepartmentKey;
-  days: number;
-  /** Optional stages can be switched off per sample (e.g. no print on a plain tee). */
-  optional: boolean;
-  /** Whether an optional stage is ticked by default when a sample is planned. */
-  defaultOn: boolean;
-  /** System stages have special forms (stitching, dispatch, feedback) and cannot be removed. */
-  system?: boolean;
-  description: string;
+  min: number;
+  max: number;
+  after: string[];
+  parent?: string;
+  fabric?: boolean;
+  role?: StageRole;
+  /** What the timeline is counted from, in the merchandiser's words. */
+  reference: string;
 };
 
-export const DEFAULT_STAGES: StageDefault[] = [
-  { key: "techpack", name: "Tech Pack & Spec Review", department: "merchandising", days: 1, optional: false, defaultOn: true, description: "Tech pack, measurement chart and trims list checked; sample card raised." },
-  { key: "pattern", name: "Pattern Making", department: "pattern", days: 2, optional: false, defaultOn: true, description: "Base pattern drafted and graded for the requested sizes." },
-  { key: "yarn", name: "Yarn Sourcing", department: "fabric", days: 2, optional: true, defaultOn: false, description: "Yarn count / blend procured when fabric is not in stock." },
-  { key: "knitting", name: "Knitting", department: "fabric", days: 2, optional: true, defaultOn: true, description: "Grey fabric knitted on circular machines to the required GSM." },
-  { key: "dyeing", name: "Dyeing & Lab Dip", department: "fabric", days: 4, optional: true, defaultOn: true, description: "Lab dip approved and fabric dyed to the buyer shade." },
-  { key: "compacting", name: "Compacting & Fabric QC", department: "fabric", days: 1, optional: true, defaultOn: true, description: "Compacted for shrinkage / GSM control and inspected." },
-  { key: "cutting", name: "Cutting", department: "cutting", days: 1, optional: false, defaultOn: true, description: "Panels cut as per pattern and bundled for the sample room." },
-  { key: "printing", name: "Printing", department: "embellishment", days: 2, optional: true, defaultOn: false, description: "Screen / digital print strike-off and panel printing." },
-  { key: "embroidery", name: "Embroidery", department: "embellishment", days: 2, optional: true, defaultOn: false, description: "Embroidery artwork punched and panels embroidered." },
-  { key: "stitching", name: "Stitching", department: "stitching", days: 2, optional: false, defaultOn: true, system: true, description: "Garment stitched by sample-room tailors; output logged per tailor." },
-  { key: "checking", name: "Checking & Measurement", department: "quality", days: 1, optional: false, defaultOn: true, description: "Measurements, workmanship and spec compliance verified." },
-  { key: "finishing", name: "Ironing & Packing", department: "finishing", days: 1, optional: false, defaultOn: true, description: "Pressed, tagged, folded and packed for courier." },
-  { key: "dispatch", name: "Courier Dispatch", department: "dispatch", days: 1, optional: false, defaultOn: true, system: true, description: "Sent to the buyer by courier with AWB number." },
-  { key: "feedback", name: "Buyer Feedback", department: "merchandising", days: 7, optional: false, defaultOn: true, system: true, description: "Buyer comments received: approved, revision or rejected." },
+const WASHES = ["acid_wash", "larva_dye", "cpd"];
+
+export const STAGE_LIBRARY: StageDef[] = [
+  { key: "pattern", name: "Pattern Confirmation", min: 3, max: 3, after: [], reference: "Sample order date" },
+  { key: "fit_sample", name: "Fit Sample Submission", min: 4, max: 4, after: [], reference: "Sample order date" },
+  { key: "print_strike_off", name: "Print Strike-Off", min: 6, max: 8, after: [], reference: "Sample order date" },
+  { key: "emb_strike_off", name: "Embroidery Strike-Off", min: 6, max: 8, after: [], reference: "Sample order date" },
+  { key: "fabric", name: "Fabric Side", min: 8, max: 10, after: [], fabric: true, role: "group", reference: "Sample order date" },
+  { key: "yarn_po", name: "Yarn PO", min: 8, max: 10, after: [], parent: "fabric", fabric: true, reference: "Sample order date" },
+  { key: "knitting", name: "Knitting", min: 8, max: 10, after: [], parent: "fabric", fabric: true, reference: "Sample order date" },
+  { key: "dyeing", name: "Dyeing", min: 8, max: 10, after: [], parent: "fabric", fabric: true, reference: "Sample order date" },
+  { key: "panel_wash", name: "Cutting Panel Wash", min: 3, max: 3, after: ["fabric"], reference: "Fabric received date" },
+  { key: "printing", name: "Printing", min: 3, max: 3, after: ["fabric"], reference: "Fabric received date" },
+  { key: "embroidery", name: "Embroidery", min: 3, max: 3, after: ["fabric"], reference: "Fabric received date" },
+  { key: "shaping", name: "Shaping", min: 2, max: 2, after: ["printing", "embroidery"], reference: "Printing / embroidery received date" },
+  { key: "sewing", name: "Sewing", min: 3, max: 4, after: ["shaping"], reference: "Shaping completion date" },
+  { key: "acid_wash", name: "Acid Wash", min: 3, max: 4, after: ["sewing"], reference: "Sewing completion date" },
+  { key: "larva_dye", name: "Larva Dye", min: 3, max: 4, after: ["sewing"], reference: "Sewing completion date" },
+  { key: "cpd", name: "CPD", min: 3, max: 4, after: ["sewing"], reference: "Sewing completion date" },
+  { key: "checking", name: "Checking", min: 1, max: 2, after: WASHES, reference: "Acid wash / larva dye / CPD completion" },
+  { key: "ironing", name: "Ironing", min: 1, max: 2, after: WASHES, reference: "Acid wash / larva dye / CPD completion" },
+  { key: "evaluation", name: "Evaluation", min: 1, max: 2, after: WASHES, reference: "Acid wash / larva dye / CPD completion" },
+  { key: "submission", name: "Submission", min: 1, max: 1, after: ["evaluation"], reference: "Evaluation completion date" },
+  { key: "costing", name: "Costing Sheet", min: 7, max: 7, after: ["submission"], role: "costing", reference: "Submission date" },
+  {
+    key: "order_confirmation",
+    name: "Order Confirmation (Bulk Conversion)",
+    min: 45,
+    max: 45,
+    after: ["costing"],
+    role: "confirmation",
+    reference: "Costing sheet updated date",
+  },
 ];
 
-export const SYSTEM_STAGE = { stitching: "stitching", dispatch: "dispatch", feedback: "feedback" } as const;
+export const STAGE_DEF: Record<string, StageDef> = Object.fromEntries(STAGE_LIBRARY.map((s) => [s.key, s]));
+export const CONFIRMATION_STAGE = "order_confirmation";
+export const COSTING_STAGE = "costing";
+export const FABRIC_GROUP = "fabric";
 
 /* -------------------------------------------------------------------------- */
-/* Samples                                                                      */
+/* Stage status & health                                                        */
 /* -------------------------------------------------------------------------- */
 
-export const SAMPLE_TYPES = [
-  { key: "proto", label: "Proto", hint: "First development sample from the sketch / tech pack" },
-  { key: "fit", label: "Fit", hint: "Fit on model or form, measurement corrections" },
-  { key: "size_set", label: "Size Set", hint: "Jump sizes to check grading" },
-  { key: "salesman", label: "Salesman (SMS)", hint: "Selling samples for buyer's sales team" },
-  { key: "photo", label: "Photo Shoot", hint: "Catalogue / e-commerce shoot samples" },
-  { key: "pp", label: "Pre-Production (PP)", hint: "Actual fabric & trims, sealed as bulk reference" },
-  { key: "top", label: "Top of Production (TOP)", hint: "Pulled from the first bulk output" },
-  { key: "counter", label: "Counter Sample", hint: "Copy of buyer's reference garment" },
-] as const;
-export type SampleTypeKey = (typeof SAMPLE_TYPES)[number]["key"];
-export const SAMPLE_TYPE_KEYS = SAMPLE_TYPES.map((t) => t.key) as [SampleTypeKey, ...SampleTypeKey[]];
-export const SAMPLE_TYPE_LABEL = Object.fromEntries(SAMPLE_TYPES.map((t) => [t.key, t.label])) as Record<SampleTypeKey, string>;
-/** Sample types that normally count as the "final" submission that starts the bulk-conversion clock. */
-export const FINAL_BY_DEFAULT: SampleTypeKey[] = ["pp", "salesman", "photo"];
+export const STAGE_STATUSES = ["pending", "in_progress", "done"] as const;
+export type StageStatus = (typeof STAGE_STATUSES)[number];
 
-export const SAMPLE_STATUSES = [
-  "planned",
-  "in_progress",
-  "on_hold",
-  "submitted",
-  "approved",
-  "revision",
-  "rejected",
-  "cancelled",
-] as const;
-export type SampleStatus = (typeof SAMPLE_STATUSES)[number];
-export const OPEN_SAMPLE_STATUSES: SampleStatus[] = ["planned", "in_progress", "on_hold"];
+/** Derived state of one stage on a given day (see lib/stages.ts). */
+export type StageHealth =
+  | "upcoming" // not started, starts later
+  | "not_started" // should have started, deadline more than 2 days away
+  | "in_progress" // started, deadline more than 2 days away
+  | "due_soon" // not done, deadline in 1-2 days
+  | "due_today"
+  | "overdue" // deadline passed, not done: a Delay must be recorded before Done
+  | "done_on_time"
+  | "done_delayed"; // finished after its deadline was extended by a recorded delay
 
-export const SAMPLE_STATUS_META: Record<SampleStatus, { label: string; tone: Tone }> = {
-  planned: { label: "Planned", tone: "slate" },
-  in_progress: { label: "In Progress", tone: "blue" },
-  on_hold: { label: "On Hold", tone: "amber" },
-  submitted: { label: "Awaiting Feedback", tone: "violet" },
-  approved: { label: "Approved", tone: "emerald" },
-  revision: { label: "Revision Asked", tone: "orange" },
+export const STAGE_HEALTH_META: Record<StageHealth, { label: string; tone: Tone; done: boolean; open: boolean }> = {
+  upcoming: { label: "Upcoming", tone: "slate", done: false, open: false },
+  not_started: { label: "Not started", tone: "slate", done: false, open: true },
+  in_progress: { label: "In progress", tone: "blue", done: false, open: true },
+  due_soon: { label: "Due soon", tone: "amber", done: false, open: true },
+  due_today: { label: "Due today", tone: "amber", done: false, open: true },
+  overdue: { label: "Overdue", tone: "rose", done: false, open: true },
+  done_on_time: { label: "Done on time", tone: "emerald", done: true, open: false },
+  done_delayed: { label: "Done after delay", tone: "orange", done: true, open: false },
+};
+
+/* -------------------------------------------------------------------------- */
+/* Sample order lifecycle & bulk conversion                                     */
+/* -------------------------------------------------------------------------- */
+
+export const CONVERSION_STATUSES = ["not_reached", "awaiting", "responded", "converted", "rejected"] as const;
+export type ConversionStatus = (typeof CONVERSION_STATUSES)[number];
+
+export const CONVERSION_META: Record<ConversionStatus, { label: string; short: string; tone: Tone; hint: string }> = {
+  not_reached: { label: "In development", short: "Development", tone: "slate", hint: "Sample stages still running" },
+  awaiting: { label: "Awaiting buyer response", short: "Awaiting", tone: "sky", hint: "Reached order confirmation, no response yet" },
+  responded: { label: "Response received", short: "Responded", tone: "violet", hint: "Buyer replied, decision pending" },
+  converted: { label: "Converted to bulk", short: "Converted", tone: "emerald", hint: "Bulk order confirmed" },
+  rejected: { label: "Rejected", short: "Rejected", tone: "rose", hint: "Buyer did not place a bulk order" },
+};
+
+/** Overall state of a sample order, for lists and filters. */
+export const ORDER_STATES = ["development", "awaiting", "responded", "converted", "rejected", "cancelled"] as const;
+export type OrderState = (typeof ORDER_STATES)[number];
+export const ORDER_STATE_META: Record<OrderState, { label: string; tone: Tone }> = {
+  development: { label: "In development", tone: "blue" },
+  awaiting: { label: "Awaiting response", tone: "sky" },
+  responded: { label: "Response received", tone: "violet" },
+  converted: { label: "Converted", tone: "emerald" },
   rejected: { label: "Rejected", tone: "rose" },
   cancelled: { label: "Cancelled", tone: "slate" },
 };
 
-export const STAGE_STATUSES = ["pending", "in_progress", "completed", "skipped", "on_hold"] as const;
-export type StageStatus = (typeof STAGE_STATUSES)[number];
+/* -------------------------------------------------------------------------- */
+/* Files                                                                        */
+/* -------------------------------------------------------------------------- */
 
-export const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
-export type Priority = (typeof PRIORITIES)[number];
-export const PRIORITY_META: Record<Priority, { label: string; tone: Tone }> = {
-  low: { label: "Low", tone: "slate" },
-  normal: { label: "Normal", tone: "sky" },
-  high: { label: "High", tone: "orange" },
-  urgent: { label: "Urgent", tone: "rose" },
+export const FILE_KINDS = ["techpack", "costing", "chat-image", "chat-voice"] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
+
+/** Upload ceilings (bytes). Uploads are sent in chunks, so they work on Vercel's 4.5 MB request limit. */
+export const FILE_LIMITS: Record<FileKind, number> = {
+  techpack: 25 * 1024 * 1024,
+  costing: 25 * 1024 * 1024,
+  "chat-image": 10 * 1024 * 1024,
+  "chat-voice": 10 * 1024 * 1024,
 };
-
-export const FEEDBACK_OUTCOMES = ["approved", "revision", "rejected"] as const;
-export type FeedbackOutcome = (typeof FEEDBACK_OUTCOMES)[number];
-
-export const COURIERS = ["DHL Express", "FedEx", "UPS", "Aramex", "Blue Dart", "DTDC", "India Post (EMS)", "Hand carried", "Other"];
+export const UPLOAD_CHUNK_BYTES = 3 * 1024 * 1024;
 
 /* -------------------------------------------------------------------------- */
-/* Orders / styles                                                             */
+/* Chat & notifications                                                         */
 /* -------------------------------------------------------------------------- */
 
-export const GARMENT_TYPES = [
-  { key: "tshirt", label: "T-Shirt", sam: 45 },
-  { key: "polo", label: "Polo Shirt", sam: 75 },
-  { key: "tank", label: "Tank / Vest", sam: 35 },
-  { key: "sweatshirt", label: "Sweatshirt", sam: 80 },
-  { key: "hoodie", label: "Hoodie", sam: 100 },
-  { key: "joggers", label: "Joggers", sam: 70 },
-  { key: "shorts", label: "Shorts", sam: 45 },
-  { key: "leggings", label: "Leggings", sam: 40 },
-  { key: "dress", label: "Dress", sam: 85 },
-  { key: "nightwear", label: "Nightwear Set", sam: 100 },
-  { key: "kids_set", label: "Kids Set", sam: 90 },
-  { key: "jacket", label: "Jacket", sam: 140 },
-  { key: "other", label: "Other", sam: 60 },
-] as const;
-export type GarmentTypeKey = (typeof GARMENT_TYPES)[number]["key"];
-export const GARMENT_TYPE_KEYS = GARMENT_TYPES.map((g) => g.key) as [GarmentTypeKey, ...GarmentTypeKey[]];
-export const GARMENT_LABEL = Object.fromEntries(GARMENT_TYPES.map((g) => [g.key, g.label])) as Record<GarmentTypeKey, string>;
-/**
- * Sample-room standard minutes for one tailor making one complete sample piece
- * (single-piece work with machine changes: roughly 3-4x a bulk-line SAM).
- * The default for new samples; editable on each sample.
- */
-export const GARMENT_SAM = Object.fromEntries(GARMENT_TYPES.map((g) => [g.key, g.sam])) as Record<GarmentTypeKey, number>;
+export const TEAM_CHAT_KEY = "team";
+export const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "✅"] as const;
 
-export const CURRENCIES = ["USD", "EUR", "GBP", "INR"] as const;
-export type Currency = (typeof CURRENCIES)[number];
-
-export const CONVERSION_STATUSES = ["open", "converted", "lost"] as const;
-export type ConversionStatus = (typeof CONVERSION_STATUSES)[number];
-
-/** Derived bucket for the 45-day bulk-conversion tracker. */
-export type ConversionBucket = "not_submitted" | "in_window" | "overdue" | "converted_on_time" | "converted_late" | "lost";
-export const CONVERSION_BUCKET_META: Record<ConversionBucket, { label: string; tone: Tone }> = {
-  not_submitted: { label: "In Development", tone: "slate" },
-  in_window: { label: "Awaiting Bulk PO", tone: "sky" },
-  overdue: { label: "Not Converted (45d+)", tone: "rose" },
-  converted_on_time: { label: "Converted ≤ 45d", tone: "emerald" },
-  converted_late: { label: "Converted Late", tone: "teal" },
-  lost: { label: "Lost", tone: "slate" },
+export const NOTIFICATION_KINDS = ["mention", "md_query", "stage_overdue", "stage_due", "conversion_due", "follow_up", "assigned"] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+export const NOTIFICATION_META: Record<NotificationKind, { label: string; icon: string; tone: Tone }> = {
+  mention: { label: "Mention", icon: "AtSign", tone: "violet" },
+  md_query: { label: "Question from MD", icon: "MailQuestion", tone: "rose" },
+  stage_overdue: { label: "Overdue stage", icon: "AlarmClock", tone: "rose" },
+  stage_due: { label: "Stage due", icon: "CalendarClock", tone: "amber" },
+  conversion_due: { label: "Buyer response due", icon: "Repeat2", tone: "sky" },
+  follow_up: { label: "Daily follow-up", icon: "ListChecks", tone: "indigo" },
+  assigned: { label: "Assigned to you", icon: "UserPlus", tone: "emerald" },
 };
 
 /* -------------------------------------------------------------------------- */
-/* Costs & production                                                          */
+/* Follow-up / monitor defaults                                                 */
 /* -------------------------------------------------------------------------- */
 
-export const COST_CATEGORIES = [
-  { key: "fabric", label: "Fabric / Yarn" },
-  { key: "dyeing", label: "Dyeing & Processing" },
-  { key: "trims", label: "Trims & Accessories" },
-  { key: "printing", label: "Printing" },
-  { key: "embroidery", label: "Embroidery" },
-  { key: "courier", label: "Courier" },
-  { key: "other", label: "Other" },
-] as const;
-export type CostCategory = (typeof COST_CATEGORIES)[number]["key"];
-export const COST_CATEGORY_KEYS = COST_CATEGORIES.map((c) => c.key) as [CostCategory, ...CostCategory[]];
-export const COST_LABEL: Record<CostCategory | "stitching", string> = {
-  ...(Object.fromEntries(COST_CATEGORIES.map((c) => [c.key, c.label])) as Record<CostCategory, string>),
-  stitching: "Stitching Labour",
+export const DEFAULT_MAIL_SETTINGS = {
+  enabled: false,
+  fromName: "UK Textiles Sample Tracker",
+  /** Hour of the factory day (0-23) after which the daily follow-up may go out. */
+  sendHour: 9,
+  /** Stages due within this many days are listed as "coming up". */
+  dueSoonDays: 2,
+  /** Copy MD users on each merchandiser's follow-up email. */
+  ccMd: false,
 };
 
-export const SKILL_GRADES = ["A", "B", "C"] as const;
-export type SkillGrade = (typeof SKILL_GRADES)[number];
-export const MACHINE_SKILLS = ["Singer / Lockstitch", "Overlock", "Flatlock", "All-rounder"] as const;
-
-export const ATTENDANCE = ["present", "half_day", "absent"] as const;
-export type Attendance = (typeof ATTENDANCE)[number];
-export const ATTENDANCE_META: Record<Attendance, { label: string; factor: number; tone: Tone }> = {
-  present: { label: "Present", factor: 1, tone: "emerald" },
-  half_day: { label: "Half Day", factor: 0.5, tone: "amber" },
-  absent: { label: "Absent", factor: 0, tone: "rose" },
-};
-
-/** Defaults for the Settings document. */
-export const DEFAULT_SETTINGS = {
-  conversionWindowDays: 45,
-  workdayHours: 8,
-  /** Standard labour value of one stitching minute (₹). Values tailor output against wage. */
-  costPerMinute: 1.5,
-  /** 0 = Sunday. Planned dates skip this weekday. */
-  weeklyOff: 0,
-  /** Default feedback wait (days) after courier dispatch. */
-  feedbackDays: 7,
-};
-export type AppSettings = typeof DEFAULT_SETTINGS;
+/** Monitor: an open order with no update for this many days is "not followed up". */
+export const STALE_ORDER_DAYS = 3;
+/** Monitor: an open stage with no update for this many days is "not updated". */
+export const STALE_STAGE_DAYS = 3;

@@ -3,14 +3,23 @@ import { Loader } from "@/components/brand/loader";
 import { AppShell } from "@/components/shell/app-shell";
 import { requireUser } from "@/lib/dal";
 import { formatWeekday, todayISO } from "@/lib/format";
-import { navFor, ROLE_INFO } from "@/lib/roles";
+import { can, navFor, ROLE_INFO } from "@/lib/roles";
 
 async function Shell({ children }: { children: ReactNode }) {
   const user = await requireUser();
   const info = ROLE_INFO[user.role];
   return (
     <AppShell
-      user={{ name: user.name, username: user.username, roleLabel: info.label, portal: info.portal, tone: info.tone, home: info.home }}
+      user={{
+        name: user.name,
+        username: user.username,
+        roleLabel: info.label,
+        portal: info.portal,
+        tone: info.tone,
+        home: info.home,
+        canSearch: can(user.role, "viewOrders"),
+        features: { chat: can(user.role, "chat"), notifications: can(user.role, "notifications") },
+      }}
       nav={navFor(user.role)}
       today={formatWeekday(todayISO())}
     >

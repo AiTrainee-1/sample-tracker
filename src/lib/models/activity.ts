@@ -1,21 +1,7 @@
-import { Schema, model, models, type Model, type Types } from "mongoose";
+import { Schema, type Model, type Types } from "mongoose";
+import { defineModel } from "./define";
 
-export type ActivityKind =
-  | "auth"
-  | "user"
-  | "buyer"
-  | "order"
-  | "sample"
-  | "stage"
-  | "dispatch"
-  | "feedback"
-  | "conversion"
-  | "cost"
-  | "production"
-  | "tailor"
-  | "workflow"
-  | "settings"
-  | "system";
+export type ActivityKind = "auth" | "user" | "buyer" | "order" | "stage" | "conversion" | "email" | "settings" | "system";
 
 /** Append-only audit trail of who did what. */
 export interface IActivity {
@@ -26,8 +12,8 @@ export interface IActivity {
   actor?: Types.ObjectId;
   actorName: string;
   actorRole?: string;
-  sample?: Types.ObjectId;
   order?: Types.ObjectId;
+  stageKey?: string;
   buyer?: Types.ObjectId;
   meta?: Record<string, unknown>;
   isDemo?: boolean;
@@ -42,8 +28,8 @@ const ActivitySchema = new Schema<IActivity>(
     actor: { type: Schema.Types.ObjectId, ref: "User" },
     actorName: { type: String, required: true },
     actorRole: String,
-    sample: { type: Schema.Types.ObjectId, ref: "Sample" },
-    order: { type: Schema.Types.ObjectId, ref: "Order" },
+    order: { type: Schema.Types.ObjectId, ref: "SampleOrder" },
+    stageKey: String,
     buyer: { type: Schema.Types.ObjectId, ref: "Buyer" },
     meta: { type: Schema.Types.Mixed },
     isDemo: { type: Boolean, default: false },
@@ -51,7 +37,6 @@ const ActivitySchema = new Schema<IActivity>(
   { timestamps: { createdAt: true, updatedAt: false } },
 );
 ActivitySchema.index({ createdAt: -1 });
-ActivitySchema.index({ sample: 1, createdAt: -1 });
 ActivitySchema.index({ order: 1, createdAt: -1 });
 
-export const Activity: Model<IActivity> = (models.Activity as Model<IActivity>) || model<IActivity>("Activity", ActivitySchema);
+export const Activity: Model<IActivity> = defineModel<IActivity>("Activity", ActivitySchema);

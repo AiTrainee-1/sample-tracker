@@ -4,7 +4,6 @@ import { changePassword } from "@/app/actions/account";
 import { ActionForm, SubmitButton, TextField } from "@/components/ui/form";
 import { Avatar, Card, KeyValue, PageHeader } from "@/components/ui/primitives";
 import { requireUser } from "@/lib/dal";
-import { DEPARTMENTS } from "@/lib/domain";
 import { ROLE_INFO } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "My account" };
@@ -27,7 +26,11 @@ export default async function AccountPage() {
         </div>
         <dl className="mt-6 grid gap-4 border-t border-ink-100 pt-5 sm:grid-cols-2">
           <KeyValue label="Responsibilities">{info.description}</KeyValue>
-          <KeyValue label="Departments you update">{info.departments.length ? info.departments.map((d) => DEPARTMENTS[d].label).join(", ") : "View only"}</KeyValue>
+          <KeyValue label="Access">{user.role === "md"
+              ? "Monitoring, TNA sheet, chat, and emailing merchandisers about a stage"
+              : user.role === "admin"
+                ? "Users, Gmail follow-ups, sample orders and every monitoring view"
+                : "Sample orders, buyers, stage updates and bulk conversion"}</KeyValue>
         </dl>
       </Card>
       <Card className="p-6">

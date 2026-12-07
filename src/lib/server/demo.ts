@@ -2,59 +2,45 @@ import "server-only";
 // Demo dataset for UK Textiles' Sample Tracker.
 //
 // loadDemoData() builds a realistic, internally consistent picture of a
-// Tiruppur sample room: fictional buyers, orders/styles, samples moving
-// through the live stage route (planned with planStages() and the current
-// settings), dispatches, buyer feedback, bulk-conversion outcomes, costs,
-// tailors and daily production. Every document carries `isDemo: true` and
-// removeDemoData() deletes exactly those documents and nothing else.
+// Tiruppur sampling team: an MD and three merchandisers, six fictional buyers
+// and about thirty sample orders from the last few months, each moved through
+// its own stage list with the real stage engine (dependency-based plans,
+// recorded delays that push later stages, remarks), bulk-conversion outcomes,
+// team chat, notifications and two questions the MD emailed. Every document
+// carries `isDemo: true`; removeDemoData() deletes exactly those documents
+// (plus anything hanging off them) and nothing else.
 //
 // A seeded pseudo-random generator keeps the story stable: the same shape is
 // produced on every load, positioned relative to the factory's "today".
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
+import { messagePreview } from "@/lib/chat-types";
 import type { CurrentUser } from "@/lib/dal";
 import { connectDB } from "@/lib/db";
-import {
-  ATTENDANCE_META,
-  FINAL_BY_DEFAULT,
-  GARMENT_SAM,
-  SAMPLE_TYPE_LABEL,
-  type AppSettings,
-  type Attendance,
-  type CostCategory,
-  type Currency,
-  type DepartmentKey,
-  type FeedbackOutcome,
-  type GarmentTypeKey,
-  type Priority,
-  type SampleTypeKey,
-  type SkillGrade,
-} from "@/lib/domain";
-import { addDays, addWorkingDays, dateToISO, diffDays, formatDate, formatMoney, formatMoneyCompact, formatNumber, isoToDate, nextWorkingDay, todayISO } from "@/lib/format";
-import { Activity, type ActivityKind } from "@/lib/models/activity";
+import { CONFIRMATION_STAGE, TEAM_CHAT_KEY, type Currency, type FabricType, type SampleCategory } from "@/lib/domain";
+import { addDays, dateToISO, diffDays, formatDate, isoToDate, todayISO } from "@/lib/format";
+import { Activity, type IActivity } from "@/lib/models/activity";
 import { Buyer } from "@/lib/models/buyer";
+import { ChatRead, Conversation, Message, type IMessage } from "@/lib/models/chat";
 import { Counter } from "@/lib/models/counter";
-import { Order, type IOrderConversion } from "@/lib/models/order";
-import { ProductionLog } from "@/lib/models/production-log";
-import { Sample, type ISampleCost, type ISampleStage } from "@/lib/models/sample";
-import { Tailor } from "@/lib/models/tailor";
+import { EmailLog } from "@/lib/models/email-log";
+import { Notification, type INotification } from "@/lib/models/notification";
+import { SampleOrder, type IOrderStage, type ISampleOrder } from "@/lib/models/sample-order";
 import { User } from "@/lib/models/user";
-import { planStages } from "@/lib/planning";
-import { dayWage, standardRate } from "@/lib/production";
-import { ROLE_INFO, type Role } from "@/lib/roles";
-import { factoryInstant } from "@/lib/server/admin";
+import type { Role } from "@/lib/roles";
 import { hashPassword } from "@/lib/server/auth";
-import { getSettings, getStageTemplates, type StageTemplateDTO } from "@/lib/server/core";
-import { nextOrderCode, nextSampleCode, nextTailorCode, refreshSampleState } from "@/lib/server/sample-ops";
+import { factoryInstant } from "@/lib/server/factory-time";
+import { deleteFiles } from "@/lib/server/files";
+import { nextOrderCode, refreshOrder } from "@/lib/server/orders";
+import { defaultStageConfig, isLeaf, normalizeStages, removeStage, type StageConfig } from "@/lib/stages";
 
-/** One shared password for every demo account (shown on the Control Center while demo data exists). */
+/** One shared password for every demo account (shown on the admin page while demo data exists). */
 export const DEMO_PASSWORD = "Demo@1234";
 
 const SEED = 0x5a3e2026;
-const ORDER_COUNT = 140;
-const HISTORY_DAYS = 150;
-const PRODUCTION_DAYS = 45;
 const LOCK_ID = "demo-data-lock";
 const LOCK_TTL_MS = 5 * 60_000;
+/** Collections of the earlier app version that may still hold flagged demo rows. */
+const LEGACY_COLLECTIONS = ["samples", "orders", "productionlogs", "tailors", "stagetemplates"];
 
 /* ================================================================ counts */
 
@@ -62,35 +48,46 @@ export type DemoCounts = {
   users: number;
   buyers: number;
   orders: number;
-  samples: number;
-  tailors: number;
-  productionLogs: number;
+  messages: number;
+  notifications: number;
+  emails: number;
   activity: number;
+  /** Flagged rows left over from the earlier version of the app. */
+  legacy: number;
 };
 
 export const DEMO_COLLECTIONS: Array<{ key: keyof DemoCounts; label: string }> = [
   { key: "users", label: "Users" },
   { key: "buyers", label: "Buyers" },
-  { key: "orders", label: "Orders" },
-  { key: "samples", label: "Samples" },
-  { key: "tailors", label: "Tailors" },
-  { key: "productionLogs", label: "Production logs" },
+  { key: "orders", label: "Sample orders" },
+  { key: "messages", label: "Chat messages" },
+  { key: "notifications", label: "Notifications" },
+  { key: "emails", label: "Email log" },
   { key: "activity", label: "Activity entries" },
+  { key: "legacy", label: "Older demo records" },
 ];
+
+async function legacyCount(): Promise<number> {
+  const db = mongoose.connection.db;
+  if (!db) return 0;
+  const counts = await Promise.all(LEGACY_COLLECTIONS.map((name) => db.collection(name).countDocuments({ isDemo: true })));
+  return counts.reduce((s, n) => s + n, 0);
+}
 
 export async function demoCounts(): Promise<DemoCounts> {
   await connectDB();
   const q = { isDemo: true };
-  const [users, buyers, orders, samples, tailors, productionLogs, activity] = await Promise.all([
+  const [users, buyers, orders, messages, notifications, emails, activity, legacy] = await Promise.all([
     User.countDocuments(q),
     Buyer.countDocuments(q),
-    Order.countDocuments(q),
-    Sample.countDocuments(q),
-    Tailor.countDocuments(q),
-    ProductionLog.countDocuments(q),
+    SampleOrder.countDocuments(q),
+    Message.countDocuments(q),
+    Notification.countDocuments(q),
+    EmailLog.countDocuments(q),
     Activity.countDocuments(q),
+    legacyCount(),
   ]);
-  return { users, buyers, orders, samples, tailors, productionLogs, activity };
+  return { users, buyers, orders, messages, notifications, emails, activity, legacy };
 }
 
 export const totalDemo = (c: DemoCounts) => Object.values(c).reduce((s, n) => s + n, 0);
@@ -104,28 +101,78 @@ export async function listDemoAccounts(): Promise<Array<{ username: string; name
 
 /* ================================================================ removal */
 
-/** Deletes every isDemo document in every collection, and nothing else. */
+/**
+ * Deletes every isDemo document, plus what hangs off demo users and demo
+ * orders (their chat messages, read markers, notifications, emails, activity
+ * and uploaded files). Real data is not touched.
+ */
 export async function removeDemoData(): Promise<DemoCounts> {
   await connectDB();
   const q = { isDemo: true };
-  const [users, buyers, orders, samples, tailors, productionLogs, activity] = await Promise.all([
-    User.deleteMany({ ...q, isSystemAdmin: { $ne: true } }),
-    Buyer.deleteMany(q),
-    Order.deleteMany(q),
-    Sample.deleteMany(q),
-    Tailor.deleteMany(q),
-    ProductionLog.deleteMany(q),
-    Activity.deleteMany(q),
+  const [demoUsers, demoOrders] = await Promise.all([
+    User.find({ ...q, isSystemAdmin: { $ne: true } }).select("_id").lean(),
+    SampleOrder.find(q).select("_id techPack stages.files").lean(),
   ]);
+  const userIds = demoUsers.map((u) => u._id);
+  const orderIds = demoOrders.map((o) => o._id);
+
+  const rooms = await Conversation.find({ $or: [q, { kind: "direct", members: { $in: userIds } }] }).select("_id").lean();
+  const roomIds = rooms.map((r) => r._id);
+  const messageFilter = { $or: [q, { sender: { $in: userIds } }, { conversation: { $in: roomIds } }] };
+  const doomedMessages = await Message.find(messageFilter).select("attachments").lean();
+
+  // Uploads made on demo orders or in demo chat go with them.
+  const fileIds = [
+    ...demoOrders.flatMap((o) => [...(o.techPack ?? []).map((f) => f.fileId), ...(o.stages ?? []).flatMap((s) => (s.files ?? []).map((f) => f.fileId))]),
+    ...doomedMessages.flatMap((m) => (m.attachments ?? []).map((a) => a.fileId)),
+  ];
+
+  const [messages, notifications, emails, activity] = await Promise.all([
+    Message.deleteMany(messageFilter),
+    Notification.deleteMany({ $or: [q, { user: { $in: userIds } }, { order: { $in: orderIds } }] }),
+    EmailLog.deleteMany({ $or: [q, { order: { $in: orderIds } }, { toUser: { $in: userIds } }] }),
+    Activity.deleteMany({ $or: [q, { order: { $in: orderIds } }, { actor: { $in: userIds } }] }),
+  ]);
+  await Promise.all([
+    Conversation.deleteMany({ _id: { $in: roomIds } }),
+    ChatRead.deleteMany({ $or: [{ user: { $in: userIds } }, { conversation: { $in: roomIds } }] }),
+  ]);
+  const [orders, buyers, users] = await Promise.all([
+    SampleOrder.deleteMany(q),
+    Buyer.deleteMany(q),
+    User.deleteMany({ ...q, isSystemAdmin: { $ne: true } }),
+  ]);
+
+  let legacy = 0;
+  const db = mongoose.connection.db;
+  if (db) for (const name of LEGACY_COLLECTIONS) legacy += (await db.collection(name).deleteMany(q)).deletedCount;
+
+  if (fileIds.length) await deleteFiles(fileIds);
+  await refreshTeamRoom();
+
   return {
     users: users.deletedCount,
     buyers: buyers.deletedCount,
     orders: orders.deletedCount,
-    samples: samples.deletedCount,
-    tailors: tailors.deletedCount,
-    productionLogs: productionLogs.deletedCount,
+    messages: messages.deletedCount,
+    notifications: notifications.deletedCount,
+    emails: emails.deletedCount,
     activity: activity.deletedCount,
+    legacy,
   };
+}
+
+/** Points the team room's preview at its latest remaining message. */
+async function refreshTeamRoom() {
+  const room = await Conversation.findOne({ key: TEAM_CHAT_KEY }).select("_id").lean();
+  if (!room) return;
+  const last = await Message.findOne({ conversation: room._id }).sort({ createdAt: -1 }).lean();
+  if (last)
+    await Conversation.updateOne(
+      { _id: room._id },
+      { $set: { lastMessageAt: last.createdAt, lastMessagePreview: messagePreview({ text: last.text, attachments: last.attachments ?? [], deleted: !!last.deletedAt }).slice(0, 140) } },
+    );
+  else await Conversation.updateOne({ _id: room._id }, { $unset: { lastMessageAt: 1, lastMessagePreview: 1 } });
 }
 
 /* ================================================================ random */
@@ -174,29 +221,30 @@ class Rand {
     while (s.length < n) s += String(this.int(0, 9));
     return s;
   }
-  pickSome<T>(items: readonly T[], n: number): T[] {
-    return this.shuffle([...items]).slice(0, Math.min(n, items.length));
-  }
 }
 
 /* ================================================================ fixtures */
 
-type DemoUserKey = "md" | "merch1" | "merch2" | "merch3" | "sampleroom" | "pattern" | "fabric" | "cutting" | "embellishment" | "qc" | "finishing" | "dispatch";
+type DemoUserKey = "md" | "merch1" | "merch2" | "merch3";
 
 const DEMO_USERS: Array<{ key: DemoUserKey; username: string; name: string; role: Role; phone: string }> = [
   { key: "md", username: "demo.md", name: "Meera Raghavan", role: "md", phone: "+91 98430 11201" },
   { key: "merch1", username: "demo.merch1", name: "Arun Prakash", role: "merchandiser", phone: "+91 98430 11202" },
   { key: "merch2", username: "demo.merch2", name: "Divya Shankar", role: "merchandiser", phone: "+91 98430 11203" },
   { key: "merch3", username: "demo.merch3", name: "Gowtham Rajan", role: "merchandiser", phone: "+91 98430 11211" },
-  { key: "sampleroom", username: "demo.sampleroom", name: "Selvam Murugan", role: "sample_manager", phone: "+91 98430 11204" },
-  { key: "pattern", username: "demo.pattern", name: "Karthik Subramani", role: "pattern_master", phone: "+91 98430 11205" },
-  { key: "fabric", username: "demo.fabric", name: "Lakshmi Narayanan", role: "fabric_coordinator", phone: "+91 98430 11206" },
-  { key: "cutting", username: "demo.cutting", name: "Ravi Chandran", role: "cutting_master", phone: "+91 98430 11207" },
-  { key: "embellishment", username: "demo.embellish", name: "Nandhini Kannan", role: "embellishment_coordinator", phone: "+91 98430 11212" },
-  { key: "qc", username: "demo.qc", name: "Priya Venkatesh", role: "qc_inspector", phone: "+91 98430 11208" },
-  { key: "finishing", username: "demo.finishing", name: "Senthil Kumar", role: "finishing_supervisor", phone: "+91 98430 11209" },
-  { key: "dispatch", username: "demo.dispatch", name: "Anitha Balaji", role: "dispatch_coordinator", phone: "+91 98430 11210" },
 ];
+
+/** What a style needs: optional processes and how likely each is. */
+type Concept = {
+  name: string;
+  fabric: string;
+  print: number;
+  emb: number;
+  washes: Array<"acid_wash" | "larva_dye" | "cpd">;
+  wash: number;
+  special: number;
+  season: string;
+};
 
 type BuyerFixture = {
   name: string;
@@ -207,9 +255,9 @@ type BuyerFixture = {
   contact: string;
   email: string;
   phone: string;
-  garments: GarmentTypeKey[];
-  couriers: string[];
   notes: string;
+  merch: Exclude<DemoUserKey, "md">;
+  concepts: Concept[];
 };
 
 const DEMO_BUYERS: BuyerFixture[] = [
@@ -222,9 +270,14 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Hannah Fletcher",
     email: "sourcing@northwind-apparel.example",
     phone: "+44 20 7946 0321",
-    garments: ["tshirt", "polo", "sweatshirt", "hoodie", "joggers"],
-    couriers: ["DHL Express", "DHL Express", "UPS"],
     notes: "High-street menswear and basics. Fit sessions on Tuesdays (UK time).",
+    merch: "merch1",
+    concepts: [
+      { name: "Men's Crew Neck Tee", fabric: "180 GSM combed cotton single jersey", print: 0.6, emb: 0.1, washes: ["cpd"], wash: 0.3, special: 0.1, season: "SS27" },
+      { name: "Men's Pique Polo", fabric: "220 GSM cotton pique, flat-knit collar", print: 0, emb: 0.8, washes: [], wash: 0, special: 0.3, season: "SS27" },
+      { name: "Brushed Fleece Hoodie", fabric: "320 GSM brushed-back fleece", print: 0.5, emb: 0.4, washes: ["acid_wash", "cpd"], wash: 0.5, special: 0.3, season: "AW27" },
+      { name: "Loopback Joggers", fabric: "300 GSM loopback terry", print: 0.2, emb: 0.3, washes: ["cpd"], wash: 0.3, special: 0.2, season: "AW27" },
+    ],
   },
   {
     name: "Bluefjord Kids",
@@ -235,9 +288,14 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Elin Lindqvist",
     email: "product@bluefjord-kids.example",
     phone: "+46 8 555 019 40",
-    garments: ["kids_set", "tshirt", "nightwear", "dress", "leggings"],
-    couriers: ["DHL Express", "FedEx"],
     notes: "Organic (GOTS) children's wear. Strict nickel-free trims and EN 14682 cord safety.",
+    merch: "merch2",
+    concepts: [
+      { name: "Kids Printed Pyjama Set", fabric: "160 GSM organic cotton interlock", print: 0.9, emb: 0, washes: [], wash: 0, special: 0.5, season: "SS27" },
+      { name: "Baby Romper", fabric: "150 GSM organic rib", print: 0.4, emb: 0.3, washes: [], wash: 0, special: 0.5, season: "SS27" },
+      { name: "Kids Rib Leggings", fabric: "200 GSM 2x2 rib with elastane", print: 0, emb: 0, washes: [], wash: 0, special: 0.2, season: "SS27" },
+      { name: "Toddler Sweat Set", fabric: "260 GSM organic French terry", print: 0.5, emb: 0.4, washes: ["larva_dye"], wash: 0.3, special: 0.4, season: "AW27" },
+    ],
   },
   {
     name: "Maple & Pine Co.",
@@ -248,9 +306,13 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Owen MacLeod",
     email: "development@mapleandpine.example",
     phone: "+1 604 555 0182",
-    garments: ["hoodie", "sweatshirt", "joggers", "tshirt", "jacket"],
-    couriers: ["FedEx", "UPS", "DHL Express"],
     notes: "Outdoor lifestyle fleece programme. Prefers brushed-back fleece above 300 GSM.",
+    merch: "merch3",
+    concepts: [
+      { name: "Heavy Fleece Hoodie", fabric: "360 GSM brushed fleece, melange", print: 0.3, emb: 0.7, washes: ["acid_wash", "cpd"], wash: 0.6, special: 0.6, season: "AW27" },
+      { name: "Quarter-Zip Sweatshirt", fabric: "300 GSM loopback, yarn-dyed stripe", print: 0, emb: 0.5, washes: ["cpd"], wash: 0.4, special: 0.6, season: "AW27" },
+      { name: "Waffle Knit Henley", fabric: "220 GSM waffle knit", print: 0, emb: 0.3, washes: ["larva_dye"], wash: 0.5, special: 0.4, season: "AW27" },
+    ],
   },
   {
     name: "Soleil Mode",
@@ -261,9 +323,13 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Camille Laurent",
     email: "achats@soleil-mode.example",
     phone: "+33 1 70 55 01 23",
-    garments: ["dress", "tshirt", "tank", "nightwear", "polo"],
-    couriers: ["DHL Express", "Aramex"],
     notes: "Womenswear jersey. Shade approvals under D65 only.",
+    merch: "merch1",
+    concepts: [
+      { name: "Jersey Wrap Dress", fabric: "170 GSM viscose-elastane jersey", print: 0.7, emb: 0, washes: [], wash: 0, special: 0.4, season: "SS27" },
+      { name: "Ribbed Tank Top", fabric: "190 GSM modal rib", print: 0, emb: 0.2, washes: ["acid_wash"], wash: 0.3, special: 0.2, season: "SS27" },
+      { name: "Slub Jersey Tee", fabric: "150 GSM slub single jersey", print: 0.5, emb: 0.2, washes: ["larva_dye"], wash: 0.5, special: 0.3, season: "SS27" },
+    ],
   },
   {
     name: "Kiwi Trail Outfitters",
@@ -274,9 +340,13 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Jess Whitcombe",
     email: "range@kiwitrail.example",
     phone: "+64 9 555 0147",
-    garments: ["tshirt", "shorts", "jacket", "leggings", "tank"],
-    couriers: ["DHL Express", "Aramex"],
     notes: "Active outdoor range. Moisture-management finishes on performance styles.",
+    merch: "merch2",
+    concepts: [
+      { name: "Base Layer Tee", fabric: "160 GSM poly-merino blend", print: 0.3, emb: 0, washes: [], wash: 0, special: 0.7, season: "AW27" },
+      { name: "Running Shorts", fabric: "140 GSM recycled poly mesh", print: 0.4, emb: 0, washes: [], wash: 0, special: 0.3, season: "SS27" },
+      { name: "Active Leggings", fabric: "240 GSM nylon-elastane interlock", print: 0.2, emb: 0, washes: [], wash: 0, special: 0.5, season: "SS27" },
+    ],
   },
   {
     name: "Harbor Basics",
@@ -287,562 +357,318 @@ const DEMO_BUYERS: BuyerFixture[] = [
     contact: "Marcus Bell",
     email: "sourcing@harborbasics.example",
     phone: "+1 212 555 0136",
-    garments: ["tshirt", "tank", "shorts", "polo", "sweatshirt"],
-    couriers: ["FedEx", "UPS"],
     notes: "Value basics programme, multi-pack tees. Very price driven.",
-  },
-  {
-    name: "Rhein Sportswear",
-    code: "RHS",
-    prefix: "RS",
-    country: "Germany",
-    currency: "EUR",
-    contact: "Jonas Becker",
-    email: "einkauf@rhein-sportswear.example",
-    phone: "+49 221 555 0190",
-    garments: ["leggings", "joggers", "tshirt", "hoodie", "shorts", "tank"],
-    couriers: ["DHL Express", "UPS"],
-    notes: "Athleisure. Requires Oeko-Tex certificates with every PP sample.",
+    merch: "merch3",
+    concepts: [
+      { name: "3-Pack Crew Tee", fabric: "160 GSM carded cotton jersey", print: 0.1, emb: 0, washes: [], wash: 0, special: 0, season: "SS27" },
+      { name: "Pocket Tee", fabric: "180 GSM combed jersey", print: 0.2, emb: 0, washes: ["cpd"], wash: 0.2, special: 0.1, season: "SS27" },
+      { name: "Jersey Shorts", fabric: "220 GSM jersey", print: 0.3, emb: 0.2, washes: [], wash: 0, special: 0, season: "SS27" },
+    ],
   },
 ];
-
-/** Approximate ₹ per unit of buyer currency for PO values. */
-const FX: Record<Currency, number> = { USD: 84, EUR: 91, GBP: 106, INR: 1 };
-
-const GARMENT_DETAIL: Record<GarmentTypeKey, { names: string[]; fabrics: Array<[string, number]>; sizes: string; price: [number, number] }> = {
-  tshirt: { names: ["Crew Neck Tee", "Relaxed Fit Tee", "Organic Pocket Tee", "Boxy Graphic Tee"], fabrics: [["100% cotton single jersey", 180], ["Organic cotton single jersey", 160], ["Cotton/elastane jersey 95/5", 200]], sizes: "S-XXL", price: [3.2, 5.6] },
-  polo: { names: ["Piqué Polo Shirt", "Tipped Collar Polo"], fabrics: [["100% cotton piqué", 220], ["Cotton/poly honeycomb piqué", 210]], sizes: "S-XXL", price: [6, 9] },
-  tank: { names: ["Racerback Tank", "Ribbed Vest"], fabrics: [["Cotton 1x1 rib", 200], ["Modal jersey", 160]], sizes: "XS-XL", price: [2.4, 4] },
-  sweatshirt: { names: ["Crew Neck Sweatshirt", "Raglan Sweatshirt"], fabrics: [["Cotton/poly brushed fleece 80/20", 300], ["Organic French terry", 280]], sizes: "S-XXL", price: [8, 12] },
-  hoodie: { names: ["Pullover Hoodie", "Zip-Through Hoodie"], fabrics: [["Cotton/poly brushed fleece 80/20", 320], ["Organic loopback terry", 340]], sizes: "S-XXL", price: [10, 15] },
-  joggers: { names: ["Cuffed Joggers", "Tapered Track Pants"], fabrics: [["100% cotton French terry", 280], ["Cotton/poly fleece", 300]], sizes: "S-XXL", price: [7, 11] },
-  shorts: { names: ["Lounge Shorts", "Running Shorts"], fabrics: [["Cotton French terry", 260], ["Poly/elastane interlock", 180]], sizes: "S-XL", price: [4, 7] },
-  leggings: { names: ["High-Rise Leggings", "Ankle Leggings"], fabrics: [["Cotton/elastane jersey 92/8", 220], ["Poly/elastane interlock 85/15", 240]], sizes: "XS-XL", price: [4.5, 8] },
-  dress: { names: ["Jersey Midi Dress", "Tiered Sundress"], fabrics: [["Viscose/elastane jersey", 180], ["Cotton slub jersey", 160]], sizes: "XS-XL", price: [7, 12] },
-  nightwear: { names: ["Pyjama Set", "Lounge Nightwear Set"], fabrics: [["Cotton interlock", 180], ["Modal jersey", 170]], sizes: "S-XL", price: [8, 13] },
-  kids_set: { names: ["Kids Tee & Shorts Set", "Baby Romper Set", "Kids Pyjama Set"], fabrics: [["Organic cotton interlock", 180], ["Cotton single jersey", 160]], sizes: "2Y-10Y", price: [5, 8] },
-  jacket: { names: ["Fleece Track Jacket", "Quilted Knit Jacket"], fabrics: [["Poly/cotton fleece", 320], ["Double knit interlock", 300]], sizes: "S-XXL", price: [14, 22] },
-  other: { names: ["Knit Accessory Set"], fabrics: [["Cotton jersey", 180]], sizes: "One size", price: [3, 6] },
-};
 
 const COLOURS = ["Navy", "Heather Grey", "Optic White", "Black", "Sage Green", "Dusty Rose", "Ecru", "Cobalt Blue", "Burgundy", "Mustard", "Charcoal", "Sky Blue", "Coral", "Olive"];
 
-const FLOWS: SampleTypeKey[][] = [
-  ["proto", "fit", "pp"],
-  ["proto", "size_set", "pp"],
-  ["fit", "salesman"],
-  ["proto", "fit", "salesman", "pp"],
-  ["counter", "pp"],
-  ["proto", "photo"],
-  ["fit", "size_set", "pp"],
+/** Factory-floor reasons, by stage. */
+const DELAY_REASONS: Record<string, string[]> = {
+  pattern: ["Buyer comments on fit: pattern corrected and re-graded", "Pattern master on leave, block re-worked"],
+  fit_sample: ["Buyer comments on fit: body length and sleeve revised, re-cut", "Buyer comments on fit: neck width too wide, second fit sample"],
+  print_strike_off: ["Printing machine breakdown at the job worker", "Buyer revised the artwork, new screens needed"],
+  emb_strike_off: ["Embroidery thread delay: approved shade not in stock", "Buyer changed the logo size, punching redone"],
+  yarn_po: ["Yarn shortage at the spinning mill: 30s combed not available this week", "Yarn supplier delayed dispatch (lorry strike)"],
+  knitting: ["Knitting machine breakdown at the job worker", "Power cut in Tiruppur: knitting unit idle for a day", "Yarn shortage: knitting waited for the balance yarn"],
+  dyeing: ["Dyeing shade rejected by buyer: lot re-dyed", "Shade not matching the approved lab dip, re-processed", "Dyeing unit backlog with bulk lots"],
+  panel_wash: ["Power cut at the washing unit"],
+  printing: ["Printing machine breakdown", "Print cracking in rub test, re-printed"],
+  embroidery: ["Embroidery thread delay", "Embroidery unit overloaded with bulk orders"],
+  shaping: ["Power cut: shaping moved to the next day"],
+  sewing: ["Power cut: sewing line stopped for half a day", "Tailors moved to an urgent bulk order"],
+  acid_wash: ["Acid wash effect rejected by QA, re-washed", "Power cut at the washing unit"],
+  larva_dye: ["Larva dye effect uneven, re-processed"],
+  cpd: ["CPD unit backlog"],
+  checking: ["Measurement deviation found, pieces corrected"],
+  ironing: ["Power cut"],
+  evaluation: ["MD evaluation moved, buyer call clashed"],
+  submission: ["Courier pickup missed, re-booked with DHL"],
+  costing: ["Waiting for the trims quotation from the supplier", "Buyer revised the target price, costing redone"],
+};
+const GENERIC_DELAY = ["Power cut in Tiruppur", "Supplier delivery late"];
+const DIWALI_DAYS = ["2025-10-20", "2026-11-08", "2027-10-29", "2028-10-17"];
+
+const REMARKS: Record<string, string[]> = {
+  pattern: ["Pattern sent to buyer for approval", "Graded for S-XL from the M block", "Buyer approved pattern with a small neck change"],
+  fit_sample: ["Fit sample couriered via DHL", "Buyer asked for 1 cm longer body length", "Fit comments received, pattern corrected"],
+  print_strike_off: ["Strike-off on 2 base colours sent", "Buyer approved option B", "Discharge print, waiting for buyer approval"],
+  emb_strike_off: ["Logo embroidery strike-off sent", "Thread colour changed as per buyer"],
+  yarn_po: ["PO placed with the spinning mill", "Yarn in-house"],
+  knitting: ["Knitted at the Avinashi job worker", "GSM checked: within tolerance"],
+  dyeing: ["Lab dip approved under D65", "Shade A approved, dyed lot ready"],
+  panel_wash: ["Panels washed, shrinkage within 3%"],
+  printing: ["Printing done on the in-house table", "Rub test passed"],
+  embroidery: ["Embroidery done, backing removed"],
+  shaping: ["Shaping done"],
+  sewing: ["Sewing started on line 4", "Sample pieces stitched, moving to checking"],
+  acid_wash: ["Wash effect approved by QA"],
+  larva_dye: ["Effect approved by QA"],
+  cpd: ["CPD done"],
+  checking: ["Measurement check OK"],
+  ironing: ["Pressed and folded"],
+  evaluation: ["Internal evaluation done with the MD"],
+  submission: ["Couriered to the buyer via DHL, AWB shared"],
+  costing: ["Costing sheet updated with the latest yarn rate", "Costing sent to the buyer"],
+};
+const GENERIC_REMARKS = ["Approved", "On track", "Followed up with the supplier"];
+const FOLLOW_UP_STAGE = ["Followed up with the unit, on track", "Checked with the job worker, work in progress", "Spoke to the supplier, will finish on time"];
+const FOLLOW_UP_BUYER = ["Followed up with the buyer on email", "Reminded the buyer about the bulk decision", "Buyer said they will confirm next week"];
+
+const BUYER_REPLIES = [
+  "Buyer likes the sample, waiting for the retail buy numbers",
+  "Buyer asked for a revised costing with two colourways",
+  "Buyer is presenting the sample to their range review next week",
 ];
-
-/**
- * Ordered so that any leading slice is a realistic grade mix: the team size is
- * derived from the sample workload (see build()). `efficiency` is the tailor's
- * natural pace on a fully loaded day.
- */
-const TAILORS: Array<{ name: string; grade: SkillGrade; skill: string; wage: number; efficiency: number }> = [
-  { name: "Muthulakshmi R", grade: "A", skill: "All-rounder", wage: 720, efficiency: 1.1 },
-  { name: "Palanisamy V", grade: "B", skill: "Flatlock", wage: 650, efficiency: 0.92 },
-  { name: "Gopal N", grade: "C", skill: "Singer / Lockstitch", wage: 580, efficiency: 0.74 },
-  { name: "Saravanan K", grade: "A", skill: "Singer / Lockstitch", wage: 700, efficiency: 1.05 },
-  { name: "Kavitha S", grade: "B", skill: "Singer / Lockstitch", wage: 640, efficiency: 0.88 },
-  { name: "Manikandan P", grade: "B", skill: "Overlock", wage: 630, efficiency: 0.85 },
-  { name: "Sumathi A", grade: "C", skill: "Flatlock", wage: 560, efficiency: 0.7 },
-  { name: "Jeyanthi M", grade: "A", skill: "Overlock", wage: 690, efficiency: 1.0 },
-  { name: "Revathi T", grade: "B", skill: "All-rounder", wage: 620, efficiency: 0.86 },
-  { name: "Velmurugan D", grade: "C", skill: "Overlock", wage: 550, efficiency: 0.66 },
-];
-
-const HOLD_REASONS: Record<DepartmentKey, string[]> = {
-  merchandising: ["Waiting for the buyer's updated tech pack", "Trims card not yet approved by the buyer"],
-  pattern: ["Buyer's revised measurement chart awaited"],
-  fabric: ["Lab dip re-submitted, awaiting buyer shade approval", "Yarn lot delayed at the spinning mill", "Dyeing house backlog, slot confirmed for next week"],
-  cutting: ["Shrinkage out of tolerance, fabric sent for re-compacting"],
-  embellishment: ["Print strike-off awaiting buyer approval", "Embroidery artwork being re-punched"],
-  stitching: ["Main labels and care labels not received", "Zip trims not received from supplier"],
-  quality: ["Measurement deviation, garment sent back for correction"],
-  finishing: ["Hangtags awaited from the buyer's nominated supplier"],
-  dispatch: ["Awaiting the buyer's courier account number", "Courier pickup rescheduled"],
-};
-
-const LATE_REMARKS: Record<DepartmentKey, string[]> = {
-  merchandising: ["Tech pack queries took two rounds with the buyer"],
-  pattern: ["Pattern corrected after spec review", "Grading re-done for the size set"],
-  fabric: ["Dyeing house backlog", "Lab dip re-done for shade match", "Knitting machine changeover delayed the lot"],
-  cutting: ["Fabric reached late from compacting"],
-  embellishment: ["Screen re-made after colour separation issue"],
-  stitching: ["Tailor on leave, work reassigned", "Rework on neck rib attachment"],
-  quality: ["Re-check after measurement deviation"],
-  finishing: ["Waited for polybags"],
-  dispatch: ["Courier cut-off missed"],
-};
-
-const FEEDBACK_COMMENTS: Record<FeedbackOutcome, string[]> = {
-  approved: [
-    "Fit and measurements approved. Proceed to the next sample.",
-    "Colour and hand-feel approved. Maintain the same GSM in bulk.",
-    "Approved with a minor comment: tighten the neck rib by 0.5 cm in bulk.",
-    "Approved. Print placement and colours are spot on.",
-    "Approved. Please send Oeko-Tex test report with bulk.",
-  ],
-  revision: [
-    "Body length +2 cm and sleeve opening −1 cm, please resubmit.",
-    "Shade is slightly yellow against the standard. Re-dye and resubmit.",
-    "Neck rib too loose. Correct and send the next round.",
-    "Print colours look dull. Revise the strike-off.",
-    "Side seam twisting after wash. Check compacting and resubmit.",
-  ],
-  rejected: ["Hand-feel not acceptable for the price point, style dropped.", "Buyer has dropped this style from the range."],
-};
-
-const LOST_REASONS = [
-  "Buyer placed the style with a Bangladesh vendor on price",
-  "Style dropped in the buyer's range review",
-  "Target FOB not achievable after final costing",
-  "Buyer moved the programme to a cheaper fabric quality",
+const CONVERTED_REPLIES = ["Sample approved, bulk PO issued", "Approved with minor comments, PO released"];
+const REJECT_REASONS = [
+  "Buyer moved the programme to another country on price",
+  "Style dropped from the range after the range review",
+  "Target FOB not met",
+  "Fabric hand-feel not approved by the buyer",
 ];
 
 /* ================================================================ helpers */
 
-const isOff = (d: Date, off: number) => off >= 0 && off <= 6 && d.getUTCDay() === off;
-
-function shiftWorking(d: Date, n: number, off: number): Date {
-  if (n > 0) return addWorkingDays(d, n, off);
-  let cur = d;
-  let left = -n;
-  while (left > 0) {
-    cur = addDays(cur, -1);
-    if (!isOff(cur, off)) left--;
-  }
-  return cur;
-}
-
-const before = (a: Date, b: Date) => a.getTime() < b.getTime();
-const roundTo = (v: number, step: number) => Math.round(v / step) * step;
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-function sampleLabel(code: string, type: SampleTypeKey, round: number) {
-  return `${code} (${SAMPLE_TYPE_LABEL[type]}${round > 1 ? ` R${round}` : ""})`;
-}
-
-function seasonFor(d: Date): string {
-  const m = d.getUTCMonth() + 1;
-  const y = d.getUTCFullYear();
-  if (m >= 4 && m <= 9) return `SS${String((y + 1) % 100).padStart(2, "0")}`;
-  return `AW${String((m >= 10 ? y + 1 : y) % 100).padStart(2, "0")}`;
-}
-
-function awbFor(rng: Rand, courier: string): string {
-  switch (courier) {
-    case "DHL Express":
-      return rng.digits(10);
-    case "FedEx":
-      return rng.digits(12);
-    case "UPS": {
-      const chars = "ABCDEFGHJKLMNPRSTUVWXYZ0123456789";
-      let s = "1Z";
-      for (let i = 0; i < 16; i++) s += chars[rng.int(0, chars.length - 1)];
-      return s;
-    }
-    default:
-      return rng.digits(11);
-  }
-}
-
-function quantityFor(rng: Rand, type: SampleTypeKey): number {
-  switch (type) {
-    case "proto":
-    case "counter":
-      return rng.int(1, 2);
-    case "fit":
-      return rng.int(2, 4);
-    case "size_set":
-      return rng.pick([4, 5, 8, 10]); // every size, sometimes in two colours
-    case "salesman":
-      return rng.pick([24, 36, 48, 60]); // per colourway for the buyer's sales team
-    case "photo":
-      return rng.int(4, 8);
-    case "pp":
-      return rng.int(3, 6);
-    default:
-      return 2;
-  }
-}
-
-function sizesFor(type: SampleTypeKey, garment: GarmentTypeKey): string {
-  const kids = garment === "kids_set";
-  if (type === "size_set") return kids ? "2Y, 4Y, 6Y, 8Y, 10Y" : "S, M, L, XL";
-  if (type === "salesman") return kids ? "4Y, 6Y" : "S, M, L";
-  if (type === "pp") return kids ? "4Y, 8Y" : "M, L";
-  return kids ? "6Y" : "M";
-}
-
-/* ================================================================ simulation types */
+const ms = (d: Date) => d.getTime();
+const isAfter = (a: Date, b: Date) => ms(a) > ms(b);
+const maxDate = (list: Date[]) => new Date(Math.max(...list.map(ms)));
 
 type Person = { id: Types.ObjectId; name: string; role: Role };
 
-type SimStage = Omit<ISampleStage, "_id">;
+type Ctx = { rng: Rand; today: Date; now: Date; activity: Array<Omit<IActivity, "_id">> };
 
-type SimSample = {
-  _id: Types.ObjectId;
-  code: string;
-  type: SampleTypeKey;
-  round: number;
-  isFinal: boolean;
-  quantity: number;
-  sizes: string;
-  color: string;
-  priority: Priority;
-  plannedStart: Date;
-  requiredBy: Date;
-  stages: SimStage[];
-  costs: ISampleCost[];
-  chargesRecovered: number;
-  dispatch: { date: Date; courier: string; awb: string; pieces: number } | null;
-  feedback: { outcome: FeedbackOutcome; date: Date; comments: string; byName: string } | null;
-  notes?: string;
-  createdAt: Date;
-  /** Days the stitching stage was worked on (production lines may reference it). */
-  stitchFrom: Date | null;
-  stitchTo: Date | null;
-};
+/** A real timestamp on a factory day, never in the future. */
+function stamp(ctx: Ctx, day: Date, lo = 9.5, hi = 18.5): Date {
+  const t = factoryInstant(day, lo + ctx.rng.float() * (hi - lo));
+  return isAfter(t, ctx.now) ? new Date(ms(ctx.now) - ctx.rng.int(5, 90) * 60_000) : t;
+}
 
-type SimOrder = {
-  _id: Types.ObjectId;
-  code: string;
+function delayReason(rng: Rand, key: string, day: Date): string {
+  const iso = dateToISO(day);
+  if (DIWALI_DAYS.some((d) => Math.abs(diffDays(d, iso)) <= 4) && rng.chance(0.7)) return "Diwali holiday: unit closed, workers on leave";
+  return rng.pick(DELAY_REASONS[key] ?? GENERIC_DELAY);
+}
+
+type Plan = {
   buyerIdx: number;
-  enquiry: Date;
-  garment: GarmentTypeKey;
-  styleNo: string;
-  styleName: string;
-  fabricName: string;
-  gsm: number;
-  colors: string[];
-  season: string;
-  expectedQty: number;
-  targetPrice: number;
-  priority: Priority;
-  merch: Person;
-  flow: SampleTypeKey[];
-  print: boolean;
-  embroidery: boolean;
-  yarn: boolean;
-  notes?: string;
-  samples: SimSample[];
-  conversion: IOrderConversion;
+  concept: Concept;
+  orderDate: Date;
+  category: SampleCategory;
+  fabricType: FabricType;
+  /** Share of stages that run late. */
+  pLate: number;
+  /** Last day the merchandiser recorded anything (stale and cancelled orders stop early). */
+  limit: Date;
+  stale: boolean;
+  cancelled: boolean;
+  custom: Array<"trims" | "lab">;
+  forceOutcome?: Outcome;
+  ocDelay?: boolean;
 };
 
-type Ctx = {
-  rng: Rand;
-  today: Date;
-  now: Date;
-  off: number;
-  settings: AppSettings;
-  templates: StageTemplateDTO[];
-  people: Record<DemoUserKey, Person>;
-};
+type Outcome = "awaiting" | "responded" | "converted" | "rejected";
+const OUTCOMES: Outcome[] = ["converted", "awaiting", "responded", "converted", "rejected", "awaiting", "converted", "responded", "rejected", "converted"];
 
-/** Timestamp on a factory day at a local hour, never later than now. */
-function at(ctx: Ctx, day: Date, hours: number): Date {
-  const t = factoryInstant(day, hours);
-  return t.getTime() > ctx.now.getTime() ? new Date(ctx.now.getTime() - 60_000 * (5 + Math.floor(ctx.rng.float() * 50))) : t;
-}
-
-function ownerFor(ctx: Ctx, dept: DepartmentKey, merch: Person): Person {
-  switch (dept) {
-    case "pattern":
-      return ctx.people.pattern;
-    case "fabric":
-      return ctx.people.fabric;
-    case "cutting":
-      return ctx.people.cutting;
-    case "embellishment":
-      return ctx.people.embellishment;
-    case "stitching":
-      return ctx.people.sampleroom;
-    case "quality":
-      return ctx.people.qc;
-    case "finishing":
-      return ctx.people.finishing;
-    case "dispatch":
-      return ctx.people.dispatch;
-    default:
-      return merch;
-  }
-}
-
-function stampStage(ctx: Ctx, st: SimStage, who: Person, day: Date) {
-  st.updatedBy = who.id;
-  st.updatedByName = who.name;
-  st.updatedAt = at(ctx, day, 10 + ctx.rng.float() * 8);
-}
-
-function drawOutcome(rng: Rand, round: number, isFinal: boolean): FeedbackOutcome {
-  const r = rng.float();
-  if (round >= 3) return r < 0.96 ? "approved" : "rejected";
-  const reject = 0.04;
-  const revision = round >= 2 ? 0.12 : isFinal ? 0.15 : 0.33;
-  if (r < reject) return "rejected";
-  if (r < reject + revision) return "revision";
-  return "approved";
-}
-
-/* ================================================================ sample simulation */
-
-function simulateSample(ctx: Ctx, order: SimOrder, type: SampleTypeKey, round: number, start: Date, first: boolean, buyer: BuyerFixture): SimSample {
-  const { rng, today, off, settings } = ctx;
-  const isFinal = FINAL_BY_DEFAULT.includes(type);
-  const fabricFromStock = !first && rng.chance(0.45);
-
-  // Stage route exactly as the planner builds it: required stages + chosen optional ones.
-  const route = ctx.templates
-    .filter((t) => {
-      if (!t.optional) return true;
-      switch (t.key) {
-        case "yarn":
-          return first && order.yarn;
-        case "printing":
-          return order.print;
-        case "embroidery":
-          return order.embroidery;
-        case "knitting":
-        case "dyeing":
-        case "compacting":
-          return t.defaultOn && !fabricFromStock;
-        default:
-          return t.defaultOn;
-      }
-    })
-    .map((t) => ({ key: t.key, name: t.name, department: t.department, days: t.key === "feedback" ? settings.feedbackDays : t.days }));
-
-  const planned = planStages(route, start, off);
-  const stages: SimStage[] = planned.map((p) => ({ ...p, actualStart: null, actualEnd: null, status: "pending" }));
-
-  // Walk the route: each stage finishes around its plan (mostly on time, some late, a few early).
-  let lag = 0;
-  let prevEnd: Date | null = null;
-  let dispatchDate: Date | null = null;
-  for (const st of stages) {
-    if (st.key === "feedback") break;
-    const spanDays = diffDays(st.plannedStart, st.plannedEnd) + 1;
-    const r = rng.float();
-    let own = r < 0.72 ? 0 : r < 0.82 ? -1 : r < 0.92 ? 1 : r < 0.97 ? 2 : r < 0.99 ? 3 : 4;
-    if (own < 0 && spanDays < 2) own = 0;
-    if (lag > 0 && rng.chance(0.65)) lag = Math.max(0, lag - rng.int(1, lag));
-    if (lag < 0 && rng.chance(0.6)) lag = 0;
-
-    let aStart = shiftWorking(st.plannedStart, lag, off);
-    if (prevEnd && before(aStart, prevEnd)) aStart = prevEnd;
-    let aEnd = shiftWorking(st.plannedEnd, lag + own, off);
-    if (before(aEnd, aStart)) aEnd = aStart;
-    lag += own;
-
-    if (before(today, aStart)) break; // not started yet: this and later stages stay pending
-
-    const owner = ownerFor(ctx, st.department, order.merch);
-    const stuck = before(aEnd, today) && diffDays(aEnd, today) <= 4 && diffDays(st.plannedEnd, today) >= 1 && rng.chance(0.22);
-    if (before(aEnd, today) && !stuck) {
-      st.status = "completed";
-      st.actualStart = aStart;
-      st.actualEnd = aEnd;
-      if (diffDays(st.plannedEnd, aEnd) >= 2) st.remarks = rng.pick(LATE_REMARKS[st.department]);
-      stampStage(ctx, st, owner, aEnd);
-      prevEnd = aEnd;
-      if (st.key === "dispatch") dispatchDate = aEnd;
-      continue;
-    }
-
-    // The open stage the sample is sitting at today.
-    st.actualStart = aStart;
-    st.status = "in_progress";
-    if (rng.chance(0.16)) {
-      st.status = "on_hold";
-      st.holdReason = rng.pick(HOLD_REASONS[st.department]);
-    }
-    stampStage(ctx, st, owner, aStart);
-    break;
-  }
-
-  // Dispatch → buyer feedback (feedback wait re-baselined from the real dispatch date).
-  let dispatch: SimSample["dispatch"] = null;
-  let feedback: SimSample["feedback"] = null;
-  if (dispatchDate) {
-    const courier = rng.chance(0.06) ? "Blue Dart" : rng.pick(buyer.couriers);
-    dispatch = { date: dispatchDate, courier, awb: awbFor(rng, courier), pieces: 0 }; // pieces set once quantity is drawn
-    const fb = stages.find((s) => s.key === "feedback");
-    if (fb) {
-      fb.plannedStart = dispatchDate;
-      fb.plannedEnd = addDays(dispatchDate, settings.feedbackDays);
-      fb.actualStart = dispatchDate;
-      fb.status = "in_progress";
-      const fbDate = nextWorkingDay(addDays(dispatchDate, rng.int(5, 13)), off);
-      if (before(fbDate, today)) {
-        const outcome = drawOutcome(rng, round, isFinal);
-        const comments = rng.pick(FEEDBACK_COMMENTS[outcome]);
-        fb.status = "completed";
-        fb.actualEnd = fbDate;
-        fb.remarks = comments;
-        stampStage(ctx, fb, order.merch, fbDate);
-        feedback = { outcome, date: fbDate, comments, byName: order.merch.name };
-      }
-    }
-  }
-
-  const quantity = quantityFor(rng, type);
-  if (dispatch) dispatch.pieces = quantity;
-  const dispatchPlan = stages.find((s) => s.key === "dispatch")?.plannedEnd ?? stages[stages.length - 1]!.plannedEnd;
-
-  // Material costs follow the stages that actually happened.
-  const costs: ISampleCost[] = [];
-  const done = (key: string) => stages.find((s) => s.key === key && s.status === "completed");
-  const heavy = clamp(GARMENT_SAM[order.garment] / 14, 0.8, 2.5);
-  const cost = (category: CostCategory, amount: number, note: string, date: Date) =>
-    costs.push({ category, amount: roundTo(amount, 10), note, date, by: order.merch.id, byName: order.merch.name });
-  const fabricDone = done("compacting") ?? done("dyeing") ?? done("knitting");
-  if (fabricDone?.actualEnd) cost("fabric", rng.int(600, 1400) + quantity * rng.int(60, 140) * heavy, `${order.fabricName} · sample lot`, fabricDone.actualEnd);
-  else if (done("cutting")?.actualEnd) cost("fabric", rng.int(150, 400) + quantity * rng.int(40, 90) * heavy, "Fabric issued from stock", done("cutting")!.actualEnd!);
-  if (done("dyeing")?.actualEnd) cost("dyeing", rng.int(450, 1200), "Lab dip + sample lot dyeing", done("dyeing")!.actualEnd!);
-  const stitch = stages.find((s) => s.key === "stitching" && s.actualStart);
-  if (stitch?.actualStart) {
-    const zip = order.garment === "jacket" || order.garment === "hoodie";
-    cost("trims", rng.int(80, 250) + quantity * rng.int(15, 45) + (zip ? 120 : 0), zip ? "Labels, zips, drawcords, threads" : "Labels, tapes, threads", stitch.actualStart);
-  }
-  if (done("printing")?.actualEnd) cost("printing", rng.int(600, 1600), "Screens + strike-off", done("printing")!.actualEnd!);
-  if (done("embroidery")?.actualEnd) cost("embroidery", rng.int(700, 1800), "Punching + sample embroidery", done("embroidery")!.actualEnd!);
-  if (dispatch) {
-    const domestic = dispatch.courier === "Blue Dart";
-    cost("courier", domestic ? rng.int(250, 450) : Math.min(9000, rng.int(2200, 3600) + quantity * 60), domestic ? "To buyer's liaison office, Bengaluru" : `${dispatch.courier} to ${buyer.country}`, dispatch.date);
-  }
-
-  const chargesRecovered = !dispatch ? 0 : type === "salesman" ? quantity * rng.int(200, 350) : type === "photo" && rng.chance(0.5) ? quantity * 150 : 0;
-
-  const stitchStage = stages.find((s) => s.key === "stitching");
-  const stitchFrom = stitchStage?.actualStart ?? null;
-  const stitchTo = stitchStage?.status === "completed" ? (stitchStage.actualEnd ?? null) : stitchFrom ? today : null;
-
-  const created = shiftWorking(start, -1, off);
-  return {
-    _id: new Types.ObjectId(),
-    code: "",
-    type,
-    round,
-    isFinal,
-    quantity,
-    sizes: sizesFor(type, order.garment),
-    color: order.colors[(round - 1) % order.colors.length] ?? order.colors[0]!,
-    priority: type === "salesman" && rng.chance(0.5) ? "urgent" : order.priority,
-    plannedStart: planned[0]!.plannedStart,
-    requiredBy: addDays(dispatchPlan, rng.int(0, 3)),
-    stages,
-    costs,
-    chargesRecovered,
-    dispatch,
-    feedback,
-    notes: round > 1 ? "Revision round: buyer comments from the previous round applied." : undefined,
-    createdAt: at(ctx, before(created, order.enquiry) ? order.enquiry : created, 15 + rng.float() * 3),
-    stitchFrom,
-    stitchTo,
+/** The stage list this style needs: drop what it does not use, add custom steps. */
+function buildStages(rng: Rand, p: Plan, idx: number): StageConfig[] {
+  let list = defaultStageConfig(p.fabricType);
+  const drop = (key: string) => {
+    list = removeStage(list, key);
   };
+  if (!rng.chance(p.concept.print)) {
+    drop("print_strike_off");
+    drop("printing");
+  }
+  if (!rng.chance(p.concept.emb)) {
+    drop("emb_strike_off");
+    drop("embroidery");
+  }
+  if (!rng.chance(0.35)) drop("panel_wash");
+  const keepWash = p.concept.washes.length && rng.chance(p.concept.wash) ? rng.pick(p.concept.washes) : null;
+  for (const w of ["acid_wash", "larva_dye", "cpd"]) if (w !== keepWash) drop(w);
+  if (p.fabricType === "regular" && rng.chance(0.3)) drop("yarn_po"); // yarn in stock
+
+  const addCustom = (key: string, name: string, days: number, anchor: string, gate: string) => {
+    const i = list.findIndex((s) => s.key === anchor);
+    if (i < 0) return;
+    let at = i + 1;
+    while (at < list.length && list[at]!.parent === anchor) at++;
+    const stage: StageConfig = { key, name, parent: null, role: null, after: [anchor], days, minDays: days };
+    const next = [...list.slice(0, at), stage, ...list.slice(at)].map((s) => (s.key === gate ? { ...s, after: [...s.after, key] } : s));
+    list = normalizeStages(next);
+  };
+  if (p.custom.includes("trims")) addCustom(`custom_trims_${idx}`, "Trims & Labels Approval", 5, "fit_sample", "sewing");
+  if (p.custom.includes("lab")) addCustom(`custom_labtest_${idx}`, "Lab Test (Oeko-Tex)", 4, "evaluation", "submission");
+  return list;
 }
 
-function simulateOrder(ctx: Ctx, order: SimOrder, buyer: BuyerFixture) {
-  const { rng, today, off } = ctx;
-  let cursor = addDays(order.enquiry, rng.int(1, 3));
-  let step = 0;
-  let round = 1;
-  let first = true;
-  while (step < order.flow.length) {
-    const start = nextWorkingDay(cursor, off);
-    if (diffDays(today, start) > 4) break; // not planned yet
-    const sample = simulateSample(ctx, order, order.flow[step]!, round, start, first, buyer);
-    order.samples.push(sample);
-    first = false;
-    if (!sample.feedback || sample.feedback.outcome === "rejected") break;
-    if (sample.feedback.outcome === "revision") round += 1;
-    else {
-      step += 1;
-      round = 1;
+/* ================================================================ simulation */
+
+function touch(st: IOrderStage, who: Person, at: Date) {
+  if (!st.updatedAt || isAfter(at, st.updatedAt)) {
+    st.updatedAt = at;
+    st.updatedByName = who.name;
+  }
+}
+
+/**
+ * Moves an order's stages forward the way a merchandiser would have recorded
+ * them: each stage starts when the stages it follows are done, finishes within
+ * its plan, or runs late (a delay with the reason is recorded once it is
+ * overdue, which pushes every later stage). Stale orders stop at `limit`.
+ */
+function simulate(ctx: Ctx, o: ISampleOrder, p: Plan, merch: Person, buyerId: Types.ObjectId): Date[] {
+  const { rng, today } = ctx;
+  const events: Date[] = [];
+  const byKey = new Map(o.stages.map((s) => [s.key, s]));
+  const log = (at: Date, action: string, message: string, stageKey?: string, kind: IActivity["kind"] = "stage") =>
+    ctx.activity.push({ kind, action, message, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, stageKey, buyer: buyerId, isDemo: true, createdAt: at });
+  const remark = (st: IOrderStage, day: Date, text: string) => {
+    const at = stamp(ctx, day);
+    st.remarks.push({ _id: new Types.ObjectId(), text, at, by: merch.id, byName: merch.name });
+    touch(st, merch, at);
+    events.push(at);
+    log(at, "remark", `${o.code} · ${st.name}: ${text}`, st.key);
+  };
+  const delay = (st: IOrderStage, days: number, day: Date) => {
+    const at = stamp(ctx, day, 9.5, 12.5);
+    const reason = delayReason(rng, st.key, day);
+    st.delays.push({ _id: new Types.ObjectId(), days, reason, at, by: merch.id, byName: merch.name });
+    touch(st, merch, at);
+    events.push(at);
+    refreshOrder(o);
+    log(at, "delay", `${o.code}: ${st.name} delayed +${days}d (new deadline ${formatDate(st.plannedEnd)}): ${reason}`, st.key);
+  };
+  const finish = (st: IOrderStage, day: Date) => {
+    st.status = "done";
+    st.actualEnd = day;
+    const at = stamp(ctx, day, 11, 19);
+    touch(st, merch, at);
+    events.push(at);
+    log(at, "complete", `${o.code}: ${st.name} done`, st.key);
+  };
+
+  refreshOrder(o);
+  const leaves = o.stages.filter((s) => isLeaf(o.stages, s) && s.key !== CONFIRMATION_STAGE);
+  for (const st of leaves) {
+    refreshOrder(o);
+    const deps = st.after.map((k) => byKey.get(k)).filter((d): d is IOrderStage => !!d);
+    if (deps.some((d) => d.status !== "done" || !d.actualEnd)) continue;
+    const start = addDays(deps.length ? maxDate(deps.map((d) => d.actualEnd!)) : o.orderDate, rng.int(0, 1));
+    if (isAfter(start, p.limit)) continue;
+
+    st.status = "in_progress";
+    st.actualStart = start;
+    const startedAt = stamp(ctx, start, 9.5, 13);
+    touch(st, merch, startedAt);
+    events.push(startedAt);
+
+    const due = st.plannedEnd;
+    const weight = st.parent ? 1.4 : st.key === "fit_sample" || st.key === "printing" ? 1.3 : ["checking", "ironing", "submission", "pattern"].includes(st.key) ? 0.4 : 1;
+    let end: Date | null = null;
+    if (rng.chance(p.pLate * weight)) {
+      const extra = rng.int(1, st.parent || st.key === "fit_sample" ? 5 : 3);
+      const flagged = addDays(due, 1);
+      const late = addDays(due, extra);
+      if (isAfter(flagged, p.limit)) {
+        // Not overdue yet (or nobody looked): simply still running.
+      } else if (!isAfter(late, p.limit)) {
+        delay(st, extra, flagged);
+        end = late;
+      } else if (!p.stale && rng.chance(0.5)) {
+        delay(st, Math.max(extra, diffDays(due, today) + rng.int(1, 3)), flagged);
+      }
+      // else: overdue with no delay recorded yet.
+    } else {
+      const span = Math.max(0, Math.round(st.days * (0.55 + rng.float() * 0.45)));
+      const planned = addDays(start, span);
+      const capped = isAfter(planned, due) ? due : planned;
+      const onTime = isAfter(start, capped) ? start : capped;
+      if (!isAfter(onTime, p.limit)) end = onTime;
     }
-    cursor = addDays(sample.feedback.date, rng.int(1, 3));
+
+    if (rng.chance(0.3)) {
+      const upto = end ?? p.limit;
+      const span = Math.max(0, diffDays(start, upto));
+      remark(st, addDays(start, rng.int(0, span)), rng.pick(REMARKS[st.key] ?? GENERIC_REMARKS));
+    }
+    if (end) finish(st, end);
   }
+  refreshOrder(o);
+  for (const st of o.stages) st.remarks.sort((a, b) => ms(a.at) - ms(b.at));
+  return events;
 }
 
-/* ================================================================ conversion */
+/** Buyer response on orders that reached Order Confirmation. */
+function decide(ctx: Ctx, o: ISampleOrder, p: Plan, merch: Person, buyer: { id: Types.ObjectId; code: string }, slot: { n: number }): Date[] {
+  const { rng, today } = ctx;
+  const c = o.conversion;
+  const oc = o.stages.find((s) => s.key === CONFIRMATION_STAGE);
+  if (o.cancelled || c.status !== "awaiting" || !c.reachedAt) return [];
+  const events: Date[] = [];
+  const reached = c.reachedAt;
+  const span = diffDays(reached, p.limit);
+  let outcome: Outcome = p.forceOutcome ?? OUTCOMES[slot.n++ % OUTCOMES.length]!;
+  if (span < 4 && !p.forceOutcome) outcome = "awaiting";
+  const log = (at: Date, action: string, message: string) =>
+    ctx.activity.push({ kind: "conversion", action, message, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, buyer: buyer.id, isDemo: true, createdAt: at });
 
-type Bucket = "converted_on_time" | "converted_late" | "overdue" | "lost" | "in_window";
-const AFTER_WINDOW: Bucket[] = ["converted_on_time", "overdue", "converted_late", "converted_on_time", "lost", "overdue", "converted_late"];
-const IN_WINDOW: Bucket[] = ["in_window", "converted_on_time", "in_window", "lost", "in_window", "converted_on_time"];
-
-function decideConversion(ctx: Ctx, order: SimOrder, buyer: BuyerFixture, counters: { after: number; inWindow: number }) {
-  const { rng, today, settings } = ctx;
-  const window = settings.conversionWindowDays;
-  const conv: IOrderConversion = { status: "open" };
-  const finals = order.samples.filter((s) => s.isFinal && s.dispatch);
-  const final = finals[finals.length - 1];
-  if (final?.dispatch) {
-    conv.finalSubmittedAt = final.dispatch.date;
-    conv.finalSample = final._id;
-    conv.dueAt = addDays(final.dispatch.date, window);
+  if (outcome === "converted" || outcome === "rejected") {
+    const decided = addDays(reached, rng.int(Math.min(4, span), Math.max(4, Math.min(span, 30))));
+    const responded = addDays(reached, rng.int(Math.min(2, diffDays(reached, decided)), diffDays(reached, decided)));
+    c.status = outcome;
+    c.respondedAt = responded;
+    c.decidedAt = decided;
+    c.byName = merch.name;
+    const at = stamp(ctx, decided, 15, 19);
+    events.push(at);
+    if (outcome === "converted") {
+      c.response = rng.pick(CONVERTED_REPLIES);
+      c.poNumber = `${buyer.code}-PO-${rng.digits(5)}`;
+      c.poQty = Math.round(rng.int(1200, 9000) / 100) * 100;
+      log(at, "converted", `${o.code}: converted to bulk, PO ${c.poNumber} (${c.poQty} pcs)`);
+    } else {
+      c.reason = rng.pick(REJECT_REASONS);
+      c.response = c.reason;
+      log(at, "rejected", `${o.code}: rejected by the buyer: ${c.reason}`);
+    }
+    if (oc) {
+      oc.status = "done";
+      oc.actualStart = oc.actualStart ?? reached;
+      oc.actualEnd = decided;
+      touch(oc, merch, at);
+      if (outcome === "converted") oc.remarks.push({ _id: new Types.ObjectId(), text: `Bulk PO ${c.poNumber} received`, at, by: merch.id, byName: merch.name });
+    }
+  } else if (outcome === "responded") {
+    const responded = addDays(reached, rng.int(Math.min(2, Math.max(0, span)), Math.max(0, span)));
+    c.status = "responded";
+    c.respondedAt = responded;
+    c.response = rng.pick(BUYER_REPLIES);
+    c.byName = merch.name;
+    const at = stamp(ctx, responded, 14, 19);
+    events.push(at);
+    log(at, "response", `${o.code}: buyer response recorded: ${c.response}`);
+    if (oc) touch(oc, merch, at);
   }
 
-  const rejected = order.samples.find((s) => s.feedback?.outcome === "rejected");
-  if (rejected?.feedback) {
-    conv.status = "lost";
-    conv.lostReason = rejected.isFinal ? "Buyer rejected the final sample" : `Buyer dropped the style after the ${SAMPLE_TYPE_LABEL[rejected.type].toLowerCase()} sample`;
-    conv.decidedAt = rejected.feedback.date;
-    order.conversion = conv;
-    return;
+  // Waiting past the 45-day window: one order has the extra time recorded.
+  if (oc && p.ocDelay && oc.status !== "done" && oc.plannedEnd < today) {
+    const flagged = addDays(oc.plannedEnd, 1);
+    const at = stamp(ctx, flagged, 10, 12);
+    const days = diffDays(oc.plannedEnd, today) + rng.int(6, 10);
+    oc.delays.push({ _id: new Types.ObjectId(), days, reason: "Buyer reviewing the costing with their retail team, asked for more time", at, by: merch.id, byName: merch.name });
+    touch(oc, merch, at);
+    events.push(at);
   }
-  if (!final?.dispatch) {
-    order.conversion = conv;
-    return;
-  }
-
-  const sent = final.dispatch.date;
-  const elapsed = diffDays(sent, today);
-  const approvedAt = final.feedback?.outcome === "approved" ? final.feedback.date : null;
-  const approvedOffset = approvedAt ? diffDays(sent, approvedAt) : null;
-  let bucket: Bucket = elapsed > window ? AFTER_WINDOW[counters.after++ % AFTER_WINDOW.length]! : IN_WINDOW[counters.inWindow++ % IN_WINDOW.length]!;
-
-  if ((bucket === "converted_on_time" || bucket === "converted_late") && approvedOffset === null) bucket = elapsed > window ? "overdue" : "in_window";
-
-  let poDays: number | null = null;
-  if (bucket === "converted_on_time") {
-    const lo = Math.max(10, approvedOffset! + 2);
-    const hi = Math.min(window, elapsed);
-    if (lo <= hi) poDays = rng.int(lo, hi);
-    else bucket = elapsed > window ? "converted_late" : "in_window";
-  }
-  if (bucket === "converted_late") {
-    const lo = Math.max(window + 2, (approvedOffset ?? 0) + 2);
-    const hi = Math.min(elapsed, window + 30);
-    if (lo <= hi) poDays = rng.int(lo, hi);
-    else bucket = "overdue";
-  }
-  if (bucket === "lost" && elapsed < 14) bucket = "in_window";
-
-  if (poDays !== null) {
-    const poDate = addDays(sent, poDays);
-    const poQty = clamp(roundTo(order.expectedQty * (0.6 + rng.float() * 0.7), 50), 1500, 12000);
-    const price = order.targetPrice * (0.95 + rng.float() * 0.1);
-    conv.status = "converted";
-    conv.poNumber = `PO-${buyer.code}-${rng.int(24000, 98999)}`;
-    conv.poDate = poDate;
-    conv.poQty = poQty;
-    conv.poValueInr = roundTo(poQty * price * FX[buyer.currency], 100);
-    conv.decidedAt = poDate;
-    conv.remarks = rng.pick(["Bulk ex-factory in 75 days", "Split shipment: 60% by sea, 40% by air", "Fabric booking released on PO receipt", "Repeat expected for the next drop"]);
-  } else if (bucket === "lost") {
-    conv.status = "lost";
-    conv.lostReason = rng.pick(LOST_REASONS);
-    const hi = Math.min(elapsed, 70);
-    conv.decidedAt = addDays(sent, rng.int(Math.min(hi, Math.max(10, (approvedOffset ?? 0) + 3)), hi));
-  } else if (bucket === "overdue") {
-    conv.remarks = rng.pick(["Buyer says the range review is still pending", "Chasing the buyer for the PO every week", "Buyer awaiting their retail customer's confirmation"]);
-  }
-  order.conversion = conv;
+  refreshOrder(o);
+  return events;
 }
 
 /* ================================================================ loader */
@@ -874,11 +700,7 @@ export async function loadDemoData(actor: Pick<CurrentUser, "id" | "name" | "rol
   if (!(await acquireLock())) return { ok: false, message: "Demo data is already being loaded. Please wait a moment." };
 
   try {
-    const [settings, templates] = await Promise.all([getSettings(), getStageTemplates()]);
-    if (!templates.some((t) => t.key === "dispatch") || !templates.some((t) => t.key === "feedback")) {
-      return { ok: false, message: "The workflow needs its Courier Dispatch and Buyer Feedback stages. Check Workflow Stages." };
-    }
-    const counts = await build(actor, settings, templates);
+    const counts = await build(actor);
     return { ok: true, counts };
   } catch (error) {
     console.error("[demo] load failed, rolling back", error);
@@ -889,26 +711,21 @@ export async function loadDemoData(actor: Pick<CurrentUser, "id" | "name" | "rol
   }
 }
 
-async function build(actor: Pick<CurrentUser, "id" | "name" | "role">, settings: AppSettings, templates: StageTemplateDTO[]): Promise<DemoCounts> {
+async function build(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<DemoCounts> {
   const rng = new Rand(SEED);
   const today = isoToDate(todayISO())!;
   const now = new Date();
-  const off = settings.weeklyOff;
-  const historyStart = addDays(today, -(HISTORY_DAYS + 12));
+  const ctx: Ctx = { rng, today, now, activity: [] };
 
   /* ------------------------------------------------------------ users */
-  const taken = new Set(
-    (await User.find({ username: { $in: DEMO_USERS.map((u) => u.username) } }).select("username").lean()).map((u) => u.username),
-  );
+  const taken = new Set((await User.find({ username: { $in: DEMO_USERS.map((u) => u.username) } }).select("username").lean()).map((u) => u.username));
   const passwordHash = await hashPassword(DEMO_PASSWORD);
   const people = {} as Record<DemoUserKey, Person>;
-  const ctx: Ctx = { rng, today, now, off, settings, templates, people };
   const userDocs = DEMO_USERS.map((u, i) => {
     let username = u.username;
     for (let n = 2; taken.has(username); n++) username = `${u.username}${n}`;
     const _id = new Types.ObjectId();
     people[u.key] = { id: _id, name: u.name, role: u.role };
-    const recent = addDays(today, -(i % 4));
     return {
       _id,
       name: u.name,
@@ -916,429 +733,427 @@ async function build(actor: Pick<CurrentUser, "id" | "name" | "role">, settings:
       passwordHash,
       role: u.role,
       phone: u.phone,
-      email: `${username}@uktextiles.example`,
+      // No email on purpose: follow-ups and MD questions are logged as "not emailed".
       active: true,
       isSystemAdmin: false,
-      lastLoginAt: at(ctx, recent, 9 + (i % 5) * 0.4),
+      lastLoginAt: stamp(ctx, addDays(today, -(i % 3)), 9, 10.5),
       isDemo: true,
-      createdAt: factoryInstant(historyStart, 11 + i * 0.1),
+      createdAt: factoryInstant(addDays(today, -120), 11 + i * 0.1),
     };
   });
 
   /* ------------------------------------------------------------ buyers */
-  const existingCodes = new Set((await Buyer.find().select("code").lean()).map((b) => b.code));
-  const buyerIds = DEMO_BUYERS.map(() => new Types.ObjectId());
-  const buyerCodes = DEMO_BUYERS.map((b) => {
+  const existing = await Buyer.find().select("code colorIndex").lean();
+  const codes = new Set(existing.map((b) => b.code));
+  const usedColours = new Set(existing.map((b) => b.colorIndex));
+  const freeColours = [0, 1, 2, 3, 4, 5, 6, 7].filter((c) => !usedColours.has(c));
+  const createdBy = Types.ObjectId.isValid(actor.id) ? new Types.ObjectId(actor.id) : undefined;
+  const buyers = DEMO_BUYERS.map((b, i) => {
     let code = b.code;
-    for (let n = 1; existingCodes.has(code) && n < 100; n++) code = `${b.code.slice(0, 8 - String(n).length)}${n}`;
-    existingCodes.add(code);
-    return code;
+    for (let n = 1; codes.has(code) && n < 100; n++) code = `${b.code.slice(0, 8 - String(n).length)}${n}`;
+    codes.add(code);
+    return { fixture: b, id: new Types.ObjectId(), code, colorIndex: freeColours[i] ?? i % 8 };
   });
-  const buyerByIdx = DEMO_BUYERS.map((b, i) => ({ ...b, code: buyerCodes[i]! }));
-  const merchFor = (buyerIdx: number) => [people.merch1, people.merch2, people.merch3][buyerIdx % 3]!;
+  const buyerDocs = buyers.map((b, i) => ({
+    _id: b.id,
+    name: b.fixture.name,
+    code: b.code,
+    country: b.fixture.country,
+    contactPerson: b.fixture.contact,
+    email: b.fixture.email,
+    phone: b.fixture.phone,
+    currency: b.fixture.currency,
+    colorIndex: b.colorIndex,
+    notes: b.fixture.notes,
+    active: true,
+    isDemo: true,
+    createdBy,
+    createdAt: factoryInstant(addDays(today, -118 + i), 12),
+  }));
+
+  /* ------------------------------------------------------------ plans */
+  const ORDER_COUNT = 30;
+  const slots = rng.shuffle(Array.from({ length: ORDER_COUNT }, (_, i) => i % DEMO_BUYERS.length));
+  const STALE = new Set([5, 14, 20, 23]);
+  const plans: Plan[] = [];
+  for (let i = 0; i < ORDER_COUNT; i++) {
+    const daysAgo = i === 0 ? 110 : i === 1 ? 100 : Math.max(1, Math.min(80, Math.round(78 - ((i - 2) * 77) / (ORDER_COUNT - 3)) + rng.int(-1, 1)));
+    const orderDate = addDays(today, -daysAgo);
+    const buyerIdx = slots[i]!;
+    const concept = rng.pick(DEMO_BUYERS[buyerIdx]!.concepts);
+    const stale = STALE.has(i);
+    const cancelled = i === 8;
+    plans.push({
+      buyerIdx,
+      concept,
+      orderDate,
+      category: rng.chance(0.6) ? "proto" : "sms",
+      fabricType: rng.chance(concept.special) ? "special" : "regular",
+      pLate: rng.weighted([
+        [0.05, 3],
+        [0.15, 4],
+        [0.3, 3],
+        [0.45, 1],
+      ] as const),
+      limit: cancelled ? addDays(orderDate, rng.int(10, 14)) : stale ? addDays(today, -rng.int(6, 12)) : today,
+      stale,
+      cancelled,
+      custom: i === 17 ? ["trims", "lab"] : i === 3 ? ["trims"] : i === 11 || i === 24 ? ["lab"] : [],
+      forceOutcome: i === 0 ? "awaiting" : i === 1 ? "responded" : undefined,
+      ocDelay: i === 1,
+    });
+  }
 
   /* ------------------------------------------------------------ orders */
-  const buyerSlots = rng.shuffle(Array.from({ length: ORDER_COUNT }, (_, i) => i % DEMO_BUYERS.length));
-  const styleCounter = new Map<number, number>();
-  const orders: SimOrder[] = [];
+  const codesInOrder: string[] = [];
+  for (let i = 0; i < ORDER_COUNT; i++) codesInOrder.push(await nextOrderCode());
+  const styleNo = new Map<number, number>();
+  const slot = { n: 0 };
+  const orders: ISampleOrder[] = [];
   for (let i = 0; i < ORDER_COUNT; i++) {
-    const buyerIdx = buyerSlots[i]!;
-    const buyer = buyerByIdx[buyerIdx]!;
-    const daysAgo = clamp(Math.round(HISTORY_DAYS - (i * (HISTORY_DAYS - 4)) / (ORDER_COUNT - 1)) + rng.int(-2, 2), 3, HISTORY_DAYS + 2);
-    const enquiry = nextWorkingDay(addDays(today, -daysAgo), off);
-    const garment = rng.pick(buyer.garments);
-    const detail = GARMENT_DETAIL[garment];
-    const [fabricBase, gsm] = rng.pick(detail.fabrics);
-    const season = seasonFor(enquiry);
-    const n = (styleCounter.get(buyerIdx) ?? 0) + 1;
-    styleCounter.set(buyerIdx, n);
-    const gender = garment === "dress" || garment === "leggings" ? "Women's " : garment === "kids_set" ? "" : rng.pick(["Men's ", "Women's ", "Unisex "]);
-    orders.push({
+    const p = plans[i]!;
+    const b = buyers[p.buyerIdx]!;
+    const merch = people[b.fixture.merch];
+    const n = (styleNo.get(p.buyerIdx) ?? 0) + 1;
+    styleNo.set(p.buyerIdx, n);
+    const colour = rng.pick(COLOURS);
+    const quantity = p.category === "proto" ? rng.int(3, 7) : rng.int(15, 20);
+    const createdAt = stamp(ctx, p.orderDate, 10, 13);
+    const stages: IOrderStage[] = buildStages(rng, p, i).map((c) => ({
+      ...c,
+      status: "pending" as const,
+      actualStart: null,
+      actualEnd: null,
+      delays: [],
+      remarks: [],
+      files: [],
+      plannedStart: p.orderDate,
+      plannedEnd: p.orderDate,
+      baselineStart: p.orderDate,
+      baselineEnd: p.orderDate,
+      updatedAt: null,
+      updatedByName: "",
+    }));
+    const o: ISampleOrder = {
       _id: new Types.ObjectId(),
-      code: "",
-      buyerIdx,
-      enquiry,
-      garment,
-      styleNo: `${buyer.prefix}-${season}-${String(n * 7 + rng.int(1, 6) + 100).padStart(3, "0")}`,
-      styleName: `${gender}${rng.pick(detail.names)}`,
-      fabricName: `${fabricBase} ${gsm} GSM`,
-      gsm,
-      colors: rng.pickSome(COLOURS, rng.int(2, 3)),
-      season,
-      expectedQty: roundTo(rng.int(1500, 12000), 500),
-      targetPrice: Math.round((detail.price[0] + rng.float() * (detail.price[1] - detail.price[0])) * 100) / 100,
-      priority: rng.weighted<Priority>([
-        ["normal", 60],
-        ["high", 25],
-        ["urgent", 8],
-        ["low", 7],
-      ]),
-      merch: merchFor(buyerIdx),
-      flow: rng.pick(FLOWS),
-      print: ["tshirt", "kids_set", "sweatshirt", "hoodie", "nightwear"].includes(garment) && rng.chance(0.45),
-      embroidery: ["polo", "sweatshirt", "hoodie", "jacket", "kids_set"].includes(garment) && rng.chance(0.3),
-      yarn: rng.chance(0.15),
-      notes: rng.chance(0.4) ? rng.pick(["Buyer wants GOTS certification on bulk.", "Target price is tight; keep trims basic.", "Matching swatch card couriered by the buyer.", "Buyer visiting Tiruppur during the fit stage."]) : undefined,
-      samples: [],
-      conversion: { status: "open" },
-    });
-  }
-  orders.sort((a, b) => a.enquiry.getTime() - b.enquiry.getTime());
-
-  for (const order of orders) simulateOrder(ctx, order, buyerByIdx[order.buyerIdx]!);
-  const counters = { after: 0, inWindow: 0 };
-  for (const order of orders) decideConversion(ctx, order, buyerByIdx[order.buyerIdx]!, counters);
-
-  /* ------------------------------------------------------------ codes (chronological) */
-  const allSamples = orders.flatMap((o) => o.samples.map((s) => ({ s, o })));
-  allSamples.sort((a, b) => a.s.createdAt.getTime() - b.s.createdAt.getTime());
-
-  /* ------------------------------------------------------------ stitching workload */
-  // Pieces are produced only for samples that were actually at stitching, spread
-  // over their stitching days, so logged pieces never exceed a sample's quantity.
-  type Work = { sample: Types.ObjectId; pieces: number; sam: number };
-  const prodStart = addDays(today, -(PRODUCTION_DAYS - 1));
-  const workDays: Date[] = [];
-  for (let d = prodStart; !before(today, d); d = addDays(d, 1)) if (!isOff(d, off)) workDays.push(d);
-  const demand = new Map<string, Work[]>();
-  let demandMinutes = 0;
-  for (const { s, o } of allSamples) {
-    if (!s.stitchFrom) continue;
-    const finished = s.stages.find((x) => x.key === "stitching")?.status === "completed";
-    const total = finished ? s.quantity : Math.max(1, Math.floor(s.quantity * 0.6));
-    const end = s.stitchTo ?? today;
-    const window: Date[] = [];
-    for (let d = s.stitchFrom; !before(end, d); d = addDays(d, 1)) if (!isOff(d, off)) window.push(d);
-    if (!window.length) window.push(s.stitchFrom);
-    const sam = GARMENT_SAM[o.garment] ?? GARMENT_SAM.other;
-    window.forEach((d, i) => {
-      const pieces = Math.floor(total / window.length) + (i < total % window.length ? 1 : 0);
-      if (pieces <= 0 || before(d, prodStart) || before(today, d)) return;
-      const k = dateToISO(d);
-      demand.set(k, [...(demand.get(k) ?? []), { sample: s._id, pieces, sam }]);
-      demandMinutes += pieces * sam;
-    });
-  }
-  // Team sized so a typical day keeps tailors ~90% busy (after ~6% absence).
-  const shiftMinutes = settings.workdayHours * 60;
-  const team = TAILORS.slice(0, clamp(Math.round(demandMinutes / Math.max(1, workDays.length * shiftMinutes * 0.9 * 0.94)), 3, TAILORS.length));
-
-  const [orderCodes, sampleCodes, tailorCodes] = await Promise.all([
-    Promise.all(orders.map(() => nextOrderCode())),
-    Promise.all(allSamples.map(() => nextSampleCode())),
-    Promise.all(team.map(() => nextTailorCode())),
-  ]);
-  orderCodes.sort();
-  sampleCodes.sort();
-  tailorCodes.sort();
-  orders.forEach((o, i) => {
-    o.code = orderCodes[i]!;
-  });
-  allSamples.forEach(({ s }, i) => {
-    s.code = sampleCodes[i]!;
-  });
-
-  /* ------------------------------------------------------------ documents */
-  const firstEnquiry = new Map<number, Date>();
-  for (const o of orders) if (!firstEnquiry.has(o.buyerIdx)) firstEnquiry.set(o.buyerIdx, o.enquiry);
-  const buyerDocs = buyerByIdx.map((b, i) => ({
-    _id: buyerIds[i]!,
-    name: b.name,
-    code: b.code,
-    country: b.country,
-    contactPerson: b.contact,
-    email: b.email,
-    phone: b.phone,
-    currency: b.currency,
-    colorIndex: i,
-    notes: b.notes,
-    active: true,
-    isDemo: true,
-    createdBy: merchFor(i).id,
-    createdAt: at(ctx, addDays(firstEnquiry.get(i) ?? historyStart, -rng.int(2, 10)), 11 + rng.float() * 5),
-  }));
-
-  const orderDocs = orders.map((o) => {
-    const buyer = buyerByIdx[o.buyerIdx]!;
-    return {
-      _id: o._id,
-      code: o.code,
-      buyer: buyerIds[o.buyerIdx]!,
-      styleNo: o.styleNo,
-      styleName: o.styleName,
-      garmentType: o.garment,
-      fabric: o.fabricName,
-      gsm: o.gsm,
-      colors: o.colors,
-      sizeRange: GARMENT_DETAIL[o.garment].sizes,
-      season: o.season,
-      expectedQty: o.expectedQty,
-      targetPrice: o.targetPrice,
-      currency: buyer.currency,
-      priority: o.priority,
-      enquiryDate: o.enquiry,
-      merchandiser: o.merch.id,
-      notes: o.notes,
+      code: codesInOrder[i]!,
+      name: `${p.concept.name} · ${colour}`,
+      buyer: b.id,
+      ioNumber: `IO-${rng.digits(5)}`,
+      color: colour,
+      style: `${b.fixture.prefix}-${p.concept.season}-${String(100 + n * 7 + rng.int(1, 6)).padStart(3, "0")}`,
+      description: `${p.concept.fabric}. ${p.category === "proto" ? "Proto sample for fit and look." : "Salesman samples for the buyer's range presentation."}`,
+      season: p.concept.season,
+      category: p.category,
+      quantity,
+      fabricType: p.fabricType,
+      orderDate: p.orderDate,
+      deliveryDate: null,
+      techPack: [],
+      stages,
+      conversion: { status: "not_reached" },
       cancelled: false,
-      conversion: o.conversion,
+      merchandiser: merch.id,
+      lastActivityAt: createdAt,
       isDemo: true,
-      createdBy: o.merch.id,
-      createdAt: at(ctx, o.enquiry, 10 + rng.float() * 6),
+      createdBy: merch.id,
+      createdAt,
+      updatedAt: createdAt,
     };
-  });
-
-  const sampleDocs = allSamples.map(({ s, o }) => {
-    const sam = GARMENT_SAM[o.garment] ?? GARMENT_SAM.other;
-    const doc = new Sample({
-      _id: s._id,
-      code: s.code,
+    ctx.activity.push({
+      kind: "order",
+      action: "create",
+      message: `Created ${o.code} · ${o.name} for ${b.fixture.name}`,
+      actor: merch.id,
+      actorName: merch.name,
+      actorRole: merch.role,
       order: o._id,
-      buyer: buyerIds[o.buyerIdx]!,
-      type: s.type,
-      round: s.round,
-      isFinal: s.isFinal,
-      quantity: s.quantity,
-      sizes: s.sizes,
-      color: s.color,
-      priority: s.priority,
-      requiredBy: s.requiredBy,
-      plannedStart: s.plannedStart,
-      stages: s.stages,
-      status: "planned",
-      sam,
-      stitchRate: standardRate(sam, settings.costPerMinute),
-      costs: s.costs,
-      chargesRecovered: s.chargesRecovered,
-      dispatch: s.dispatch ?? undefined,
-      feedback: s.feedback ?? undefined,
-      merchandiser: o.merch.id,
-      notes: s.notes,
+      buyer: b.id,
       isDemo: true,
-      createdBy: o.merch.id,
-      createdAt: s.createdAt,
+      createdAt,
     });
-    refreshSampleState(doc);
-    return doc;
-  });
 
-  const tailorIds = team.map(() => new Types.ObjectId());
-  const tailorDocs = team.map((t, i) => ({
-    _id: tailorIds[i]!,
-    code: tailorCodes[i]!,
-    name: t.name,
-    phone: `+91 9${rng.digits(4)} ${rng.digits(5)}`,
-    grade: t.grade,
-    skill: t.skill,
-    dailyWage: t.wage,
-    joinedOn: addDays(today, -rng.int(400, 3200)),
-    active: true,
-    isDemo: true,
-    createdAt: factoryInstant(historyStart, 12 + i * 0.1),
-  }));
+    refreshOrder(o);
+    // The buyer's sample delivery date: the original sampling finish plus some slack.
+    const sampling = o.stages.filter((s) => s.key !== CONFIRMATION_STAGE && isLeaf(o.stages, s)).map((s) => s.baselineEnd);
+    o.deliveryDate = addDays(maxDate(sampling), rng.int(3, 10));
 
-  /* ------------------------------------------------------------ production */
-  // Each working day the in-charge hands the day's stitching work to the tailors
-  // present, least-loaded first (weighted by each tailor's pace). Work that does
-  // not fit carries over to the next working day; quiet days leave idle time.
-  const logDocs: Array<Record<string, unknown>> = [];
-  const productionDays: Array<{ day: Date; tailors: number; pieces: number }> = [];
-  let backlog: Work[] = [];
-  for (const day of workDays) {
-    const queue = [...backlog, ...(demand.get(dateToISO(day)) ?? [])].sort((x, y) => y.pieces * y.sam - x.pieces * x.sam);
-    backlog = [];
-    const crew = team.map((t, ti) => {
-      const attendance: Attendance = rng.weighted<Attendance>([
-        ["present", 88],
-        ["half_day", 6],
-        ["absent", 6],
-      ]);
-      const factor = ATTENDANCE_META[attendance].factor;
-      const absent = attendance === "absent";
-      const overtimeHours = attendance === "present" && queue.length > 0 && rng.chance(0.12) ? rng.int(1, 2) : 0;
-      const available = absent ? 0 : (settings.workdayHours * factor + overtimeHours) * 60;
-      const pace = clamp(t.efficiency + (rng.float() - 0.5) * 0.16, 0.5, 1.2);
-      return { t, ti, attendance, factor, absent, overtimeHours, capacity: available * pace, used: 0, lines: new Map<string, Work>() };
-    });
-    for (const job of queue) {
-      let left = job.pieces;
-      while (left > 0) {
-        let best: (typeof crew)[number] | null = null;
-        let bestLoad = Infinity;
-        for (const c of crew) {
-          if (c.capacity <= 0) continue;
-          const load = (c.used + job.sam) / c.capacity;
-          if (load < bestLoad) {
-            bestLoad = load;
-            best = c;
-          }
-        }
-        if (!best || bestLoad > 1.05) break; // the room is full today
-        best.used += job.sam;
-        const key = String(job.sample);
-        const line = best.lines.get(key) ?? { sample: job.sample, pieces: 0, sam: job.sam };
-        line.pieces += 1;
-        best.lines.set(key, line);
-        left -= 1;
-      }
-      if (left > 0) backlog.push({ ...job, pieces: left });
-    }
-
-    let dayPieces = 0;
-    let present = 0;
-    for (const c of crew) {
-      if (!c.absent) present += 1;
-      const lines = [...c.lines.values()].map((l) => ({ ...l, rate: standardRate(l.sam, settings.costPerMinute) }));
-      dayPieces += lines.reduce((a, l) => a + l.pieces, 0);
-      const remarks = c.absent
-        ? rng.pick(["Informed leave", "Sick leave", ""])
-        : c.attendance === "half_day"
-          ? "Left after lunch (permission)"
-          : c.overtimeHours > 0
-            ? "OT for urgent salesman samples"
-            : lines.length === 0
-              ? "No sample at stitching: helped finishing"
-              : "";
-      logDocs.push({
-        date: day,
-        tailor: tailorIds[c.ti]!,
-        attendance: c.attendance,
-        hours: c.absent ? 0 : settings.workdayHours,
-        overtimeHours: c.overtimeHours,
-        wage: c.absent ? 0 : dayWage(c.t.wage, c.factor, c.overtimeHours, settings.workdayHours),
-        lines,
-        remarks: remarks || undefined,
-        enteredBy: people.sampleroom.id,
-        enteredByName: people.sampleroom.name,
+    const events = [createdAt, ...simulate(ctx, o, p, merch, b.id), ...decide(ctx, o, p, merch, { id: b.id, code: b.code }, slot)];
+    if (p.cancelled) {
+      o.cancelled = true;
+      o.cancelReason = "Buyer dropped the style from the range";
+      const at = stamp(ctx, p.limit, 12, 17);
+      events.push(at);
+      ctx.activity.push({
+        kind: "order",
+        action: "cancel",
+        message: `${o.code}: cancelled (${o.cancelReason})`,
+        actor: merch.id,
+        actorName: merch.name,
+        actorRole: merch.role,
+        order: o._id,
+        buyer: b.id,
         isDemo: true,
-        createdAt: at(ctx, day, 18.5 + rng.float()),
+        createdAt: at,
       });
     }
-    productionDays.push({ day, tailors: present, pieces: dayPieces });
+    // Diligent merchandisers follow up on long-running stages and on the buyer.
+    if (!p.cancelled && !p.stale && i !== 0 && diffDays(maxDate(events), today) >= 2 && rng.chance(0.65)) {
+      const waiting = o.conversion.status === "awaiting" || o.conversion.status === "responded";
+      const target = waiting
+        ? o.stages.find((s) => s.key === CONFIRMATION_STAGE)
+        : o.stages.find((s) => s.status === "in_progress" && s.key !== CONFIRMATION_STAGE && isLeaf(o.stages, s));
+      if (target) {
+        const at = stamp(ctx, addDays(today, -rng.int(0, 1)), 10, 17);
+        const text = rng.pick(waiting ? FOLLOW_UP_BUYER : FOLLOW_UP_STAGE);
+        target.remarks.push({ _id: new Types.ObjectId(), text, at, by: merch.id, byName: merch.name });
+        touch(target, merch, at);
+        events.push(at);
+        ctx.activity.push({ kind: "stage", action: "remark", message: `${o.code} · ${target.name}: ${text}`, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, stageKey: target.key, buyer: b.id, isDemo: true, createdAt: at });
+      }
+    }
+    o.lastActivityAt = maxDate(events);
+    o.updatedAt = o.lastActivityAt;
+    orders.push(o);
   }
 
-  /* ------------------------------------------------------------ activity story */
-  type Act = { kind: ActivityKind; action: string; message: string; who: Person; when: Date; sample?: Types.ObjectId; order?: Types.ObjectId; buyer?: Types.ObjectId };
-  const acts: Act[] = [];
-  const add = (a: Act) => acts.push(a);
-  const admin: Person = { id: new Types.ObjectId(actor.id), name: actor.name, role: actor.role };
+  /* ------------------------------------------------------------ chat */
+  const merchOrders = (key: DemoUserKey) => orders.filter((o) => !o.cancelled && String(o.merchandiser) === String(people[key].id));
+  const delayedOn = (key: DemoUserKey, stage: string) => merchOrders(key).find((o) => o.stages.some((s) => s.key === stage && s.delays.length));
+  const ref = (o: ISampleOrder | undefined, fallback: string) => (o ? `${o.code} (${o.name.split(" · ")[0]})` : fallback);
+  const dyeingLate = delayedOn("merch1", "dyeing") ?? delayedOn("merch1", "knitting") ?? merchOrders("merch1")[0];
+  const converted = orders.find((o) => o.conversion.status === "converted");
+  const pendingCosting = merchOrders("merch3").find((o) => o.stages.some((s) => s.key === "costing" && s.status !== "done" && s.actualStart));
 
-  userDocs.forEach((u) =>
-    add({ kind: "user", action: "create", message: `Created user ${u.username} (${ROLE_INFO[u.role].label})`, who: admin, when: u.createdAt }),
-  );
-  tailorDocs.forEach((t) =>
-    add({
-      kind: "tailor",
-      action: "create",
-      message: `Added tailor ${t.name} (${t.code}) · grade ${t.grade} · ${formatMoney(t.dailyWage)}/day`,
-      who: people.sampleroom,
-      when: t.createdAt,
-    }),
-  );
-  buyerDocs.forEach((b) => add({ kind: "buyer", action: "create", message: `Added buyer ${b.name} (${b.code})`, who: merchFor(b.colorIndex), when: b.createdAt, buyer: b._id }));
+  const room = await Conversation.findOneAndUpdate(
+    { key: TEAM_CHAT_KEY },
+    { $setOnInsert: { key: TEAM_CHAT_KEY, kind: "team", members: [] } },
+    { upsert: true, returnDocument: "after" },
+  ).lean();
+  if (!room) throw new Error("team chat room missing");
+  const { md, merch1, merch2, merch3 } = people;
 
-  for (const [oi, o] of orders.entries()) {
-    const buyerId = buyerIds[o.buyerIdx]!;
-    const buyer = buyerByIdx[o.buyerIdx]!;
-    const refs = { order: o._id, buyer: buyerId };
-    add({ kind: "order", action: "create", message: `Opened ${o.code} · ${o.styleNo} ${o.styleName} for ${buyer.name}`, who: o.merch, when: orderDocs[oi]!.createdAt, ...refs });
-    for (const s of o.samples) {
-      const label = sampleLabel(s.code, s.type, s.round);
-      const sref = { ...refs, sample: s._id };
-      const dispatchPlan = s.stages.find((x) => x.key === "dispatch")?.plannedEnd;
-      add({
-        kind: "sample",
-        action: "create",
-        message: `Planned ${label} for ${o.code} · ${o.styleNo}, dispatch due ${dispatchPlan ? dateToISO(dispatchPlan) : "—"}`,
-        who: o.merch,
-        when: s.createdAt,
-        ...sref,
+  type Draft = { from: Person; text: string; mentions?: Person[]; replyTo?: number; reactions?: Array<[string, Person]>; gap: number };
+  const drafts: Draft[] = [
+    { from: md, text: "Good morning team. Please update the TNA before 11 am today, I am reviewing delays with the buyers this afternoon.", gap: 0 },
+    {
+      from: merch1,
+      text: `Morning ma'am. ${ref(dyeingLate, "The Northwind order")} is behind at the fabric side, delay recorded with the reason. Re-processing now.`,
+      gap: 25,
+    },
+    { from: md, text: "@Arun Prakash thanks. Please share the revised dates with the buyer once the lot is ready.", mentions: [merch1], replyTo: 1, gap: 12 },
+    { from: merch2, text: "Bluefjord asked for the pyjama set fit sample by Friday. Sewing starts tomorrow.", gap: 140 },
+    { from: merch3, text: "@Divya Shankar can you share the printing unit contact? Ours has a machine breakdown.", mentions: [merch2], gap: 95 },
+    { from: merch2, text: "Sharing now: Sri Murugan Prints, ask for Senthil.", replyTo: 4, reactions: [["🙏", merch3]], gap: 8 },
+    {
+      from: md,
+      text: `@Gowtham Rajan ${pendingCosting ? `the costing for ${ref(pendingCosting, "")} is still open` : "Maple & Pine costing is still open"}. Please close it today.`,
+      mentions: [merch3],
+      gap: 600,
+    },
+    { from: merch3, text: "Will send it by evening ma'am.", replyTo: 6, reactions: [["👍", md]], gap: 20 },
+    { from: merch2, text: "Power cut in Tiruppur till 2 pm, sewing samples will move by half a day. @Meera Raghavan FYI.", mentions: [md], gap: 300 },
+    {
+      from: merch1,
+      text: converted ? `Bulk PO received for ${ref(converted, "")} 🎉` : "Kiwi Trail confirmed the bulk order 🎉",
+      reactions: [
+        ["❤️", md],
+        ["👍", merch2],
+        ["👍", merch3],
+      ],
+      gap: 180,
+    },
+    { from: md, text: "Great work @Arun Prakash!", mentions: [merch1], replyTo: 9, gap: 6 },
+    { from: merch3, text: "Lab test report for the Oeko-Tex style is uploaded on the order.", gap: 220 },
+  ];
+  // Spread backwards from now so the conversation ends a little before the load.
+  const totalGap = drafts.reduce((s, d) => s + d.gap, 0) + 35;
+  let cursor = ms(now) - totalGap * 60_000;
+  const messageDocs: IMessage[] = [];
+  for (const d of drafts) {
+    cursor += d.gap * 60_000;
+    const createdAt = new Date(cursor);
+    const parent = d.replyTo !== undefined ? messageDocs[d.replyTo] : undefined;
+    messageDocs.push({
+      _id: new Types.ObjectId(),
+      conversation: room._id,
+      sender: d.from.id,
+      senderName: d.from.name,
+      senderRole: d.from.role,
+      text: d.text,
+      mentions: (d.mentions ?? []).map((m) => m.id),
+      attachments: [],
+      replyTo: parent ? { id: parent._id, senderName: parent.senderName, preview: messagePreview({ text: parent.text, attachments: [] }).slice(0, 140) } : null,
+      forwardedFrom: null,
+      reactions: (d.reactions ?? []).map(([emoji, p]) => ({ emoji, user: p.id, userName: p.name })),
+      isDemo: true,
+      createdAt,
+      updatedAt: createdAt,
+    });
+  }
+  const lastTeam = messageDocs.at(-1)!;
+
+  // A private thread between the MD and one merchandiser.
+  const dmKey = `dm:${[String(md.id), String(merch1.id)].sort().join(":")}`;
+  const dmId = new Types.ObjectId();
+  const dmTimes = [180, 170, 30].map((m) => new Date(ms(now) - m * 60_000));
+  const dmTexts: Array<[Person, string]> = [
+    [md, "Arun, can you call me after the Northwind fit call?"],
+    [merch1, "Sure ma'am, around 4 pm."],
+    [md, "Also please keep the Soleil dress sample ready for the buyer visit on Thursday."],
+  ];
+  const dmDocs = dmTexts.map(([from, text], i) => ({
+    _id: new Types.ObjectId(),
+    conversation: dmId,
+    sender: from.id,
+    senderName: from.name,
+    senderRole: from.role,
+    text,
+    mentions: [],
+    attachments: [],
+    replyTo: null,
+    forwardedFrom: null,
+    reactions: [],
+    isDemo: true,
+    createdAt: dmTimes[i]!,
+    updatedAt: dmTimes[i]!,
+  }));
+
+  /* ------------------------------------------------------------ notifications + MD questions */
+  const todayIso = dateToISO(today);
+  const notifications: Array<Omit<INotification, "_id">> = [];
+  for (const [i, m] of messageDocs.entries())
+    for (const who of m.mentions)
+      notifications.push({
+        user: who,
+        kind: "mention",
+        title: `${m.senderName} mentioned you in Team chat`,
+        body: messagePreview({ text: m.text, attachments: [] }),
+        href: `/chat?c=${room._id}&m=${m._id}`,
+        read: i < messageDocs.length - 4,
+        fromName: m.senderName,
+        isDemo: true,
+        createdAt: m.createdAt,
       });
-      for (const st of s.stages) {
-        const who = ownerFor(ctx, st.department, o.merch);
-        if (st.status === "on_hold" && st.actualStart) {
-          add({ kind: "stage", action: "hold", message: `${st.name} put on hold on ${label}: ${st.holdReason}`, who, when: at(ctx, today, 9.5 + rng.float() * 2), ...sref });
-        } else if (st.status === "in_progress" && st.actualStart && st.key !== "feedback") {
-          add({ kind: "stage", action: "start", message: `${st.name} started on ${label}`, who, when: at(ctx, st.actualStart, 9.5 + rng.float() * 3), ...sref });
-        } else if (st.status === "completed" && st.actualEnd && st.key !== "dispatch" && st.key !== "feedback") {
-          const late = diffDays(st.plannedEnd, st.actualEnd);
-          if (late >= 2 || st.key === "stitching" || st.key === "checking")
-            add({ kind: "stage", action: "complete", message: `${st.name} completed on ${label}${st.remarks ? ` · ${st.remarks}` : ""}`, who, when: at(ctx, st.actualEnd, 16 + rng.float() * 2.5), ...sref });
-        }
-      }
-      if (s.dispatch) {
-        const clock = s.isFinal && o.conversion.finalSample?.equals(s._id) ? ` · ${settings.conversionWindowDays}-day bulk conversion clock started` : "";
-        add({
-          kind: "dispatch",
-          action: "dispatch",
-          message: `Dispatched ${label} by ${s.dispatch.courier} (AWB ${s.dispatch.awb})${clock}`,
-          who: people.dispatch,
-          when: at(ctx, s.dispatch.date, 17 + rng.float()),
-          ...sref,
+
+  const overdue: Array<{ o: ISampleOrder; s: IOrderStage }> = [];
+  for (const o of orders) {
+    if (o.cancelled || o.conversion.status === "converted" || o.conversion.status === "rejected") continue;
+    for (const s of o.stages)
+      if (isLeaf(o.stages, s) && s.key !== CONFIRMATION_STAGE && s.status !== "done" && dateToISO(s.plannedEnd) < todayIso) {
+        overdue.push({ o, s });
+        const plannedEnd = dateToISO(s.plannedEnd);
+        notifications.push({
+          user: o.merchandiser,
+          kind: "stage_overdue",
+          title: `${o.code} · ${s.name} is overdue`,
+          body: `Deadline was ${formatDate(plannedEnd)} (${diffDays(plannedEnd, todayIso)} days ago). Record a delay with the reason and extra days, or mark it done.`,
+          href: `/status?o=${o._id}`,
+          read: false,
+          dedupeKey: `overdue:${o._id}:${s.key}:${plannedEnd}`,
+          order: o._id,
+          stageKey: s.key,
+          isDemo: true,
+          createdAt: stamp(ctx, today, 7.5, 8),
         });
       }
-      if (s.feedback) {
-        const verdict = s.feedback.outcome === "approved" ? "approved" : s.feedback.outcome === "revision" ? "sent back for revision" : "rejected";
-        add({ kind: "feedback", action: s.feedback.outcome, message: `Buyer ${verdict} ${label}: ${s.feedback.comments.slice(0, 160)}`, who: o.merch, when: at(ctx, s.feedback.date, 14 + rng.float() * 4), ...sref });
-      }
-    }
-    const c = o.conversion;
-    if (c.status === "converted" && c.poDate) {
-      add({
-        kind: "conversion",
-        action: "converted",
-        message: `${o.code} · ${o.styleNo} converted to bulk: PO ${c.poNumber} for ${formatNumber(c.poQty ?? 0)} pcs (${formatMoneyCompact(c.poValueInr ?? 0)})`,
-        who: o.merch,
-        when: at(ctx, c.poDate, 15 + rng.float() * 3),
-        ...refs,
-      });
-    } else if (c.status === "lost" && c.decidedAt) {
-      add({ kind: "conversion", action: "lost", message: `${o.code} · ${o.styleNo} marked lost: ${c.lostReason}`, who: o.merch, when: at(ctx, c.decidedAt, 16 + rng.float() * 2), ...refs });
-    }
   }
 
-  for (const p of productionDays) {
-    add({
-      kind: "production",
-      action: "log",
-      message: `Logged production for ${p.tailors} tailors on ${formatDate(p.day)}: ${formatNumber(p.pieces)} pcs`,
-      who: people.sampleroom,
-      when: at(ctx, p.day, 18.75 + rng.float() * 0.5),
+  // Two questions the MD sent (no email address on demo accounts, so "not emailed").
+  const silent = overdue.find((x) => !x.s.delays.length);
+  const delayedOpen = orders
+    .flatMap((o) => o.stages.filter((s) => s.status !== "done" && s.delays.length && isLeaf(o.stages, s) && s.key !== CONFIRMATION_STAGE).map((s) => ({ o, s })))
+    .find((x) => !x.o.cancelled && x.o.conversion.status === "not_reached");
+  const questions: Array<{ o: ISampleOrder; s: IOrderStage; body: string; day: number }> = [];
+  if (silent) questions.push({ ...silent, body: "Why is this stage delayed? There has been no update for a few days. Please record the delay with the reason.", day: -1 });
+  if (delayedOpen) questions.push({ ...delayedOpen, body: "When will this be completed? The buyer is asking for the revised date.", day: -2 });
+  else {
+    // Otherwise ask about the biggest slip on an order still in development.
+    const slipped = orders
+      .filter((o) => !o.cancelled && o.conversion.status === "not_reached")
+      .flatMap((o) => o.stages.filter((s) => s.delays.length && s !== silent?.s).map((s) => ({ o, s, days: s.delays.reduce((n, d) => n + d.days, 0) })))
+      .sort((a, b) => b.days - a.days)[0];
+    if (slipped) questions.push({ o: slipped.o, s: slipped.s, body: "Why did this stage take longer than planned? Please share what we can do differently on the next order.", day: -2 });
+  }
+  const emailDocs = questions.map((q) => {
+    const merch = Object.values(people).find((p) => String(p.id) === String(q.o.merchandiser))!;
+    const createdAt = stamp(ctx, addDays(today, q.day), 11, 16);
+    const subject = `[${q.o.code}] ${q.o.name} · ${q.s.name}: question`;
+    notifications.push({
+      user: merch.id,
+      kind: "md_query",
+      title: `${md.name} asked about ${q.o.code} · ${q.s.name}`,
+      body: q.body,
+      href: `/status?o=${q.o._id}`,
+      read: q.day < -1,
+      order: q.o._id,
+      stageKey: q.s.key,
+      fromName: md.name,
+      isDemo: true,
+      createdAt,
     });
-  }
-  for (const key of ["md", "merch1", "merch2", "merch3", "sampleroom", "dispatch"] as DemoUserKey[]) {
-    add({ kind: "auth", action: "login", message: `${people[key].name} signed in`, who: people[key], when: at(ctx, today, 9 + rng.float() * 1.5) });
-  }
-
-  const activityDocs = acts.map((a) => ({
-    kind: a.kind,
-    action: a.action,
-    message: a.message.slice(0, 500),
-    actor: a.who.id,
-    actorName: a.who.name,
-    actorRole: a.who.role,
-    sample: a.sample,
-    order: a.order,
-    buyer: a.buyer,
-    isDemo: true,
-    createdAt: a.when,
-  }));
+    ctx.activity.push({
+      kind: "email",
+      action: "md_query",
+      message: `${md.name} asked ${merch.name} about ${q.o.code} · ${q.s.name}`,
+      actor: md.id,
+      actorName: md.name,
+      actorRole: md.role,
+      order: q.o._id,
+      stageKey: q.s.key,
+      buyer: q.o.buyer,
+      isDemo: true,
+      createdAt,
+    });
+    return {
+      kind: "md_query" as const,
+      to: "",
+      toName: merch.name,
+      toUser: merch.id,
+      cc: [],
+      subject,
+      body: q.body,
+      status: "skipped" as const,
+      error: "No email address (demo account)",
+      order: q.o._id,
+      stageKey: q.s.key,
+      by: md.id,
+      byName: md.name,
+      isDemo: true,
+      createdAt,
+    };
+  });
 
   /* ------------------------------------------------------------ insert */
   await User.insertMany(userDocs);
   await Buyer.insertMany(buyerDocs);
-  await Tailor.insertMany(tailorDocs);
-  await Order.insertMany(orderDocs);
-  await Sample.insertMany(sampleDocs);
-  await ProductionLog.insertMany(logDocs);
-  await Activity.insertMany(activityDocs);
+  await SampleOrder.insertMany(orders);
+  await Conversation.create({ _id: dmId, key: dmKey, kind: "direct", members: [md.id, merch1.id], lastMessageAt: dmDocs.at(-1)!.createdAt, lastMessagePreview: dmDocs.at(-1)!.text.slice(0, 140), isDemo: true });
+  await Message.insertMany([...messageDocs, ...dmDocs]);
+  await Conversation.updateOne(
+    { _id: room._id, $or: [{ lastMessageAt: null }, { lastMessageAt: { $lt: lastTeam.createdAt } }] },
+    { $set: { lastMessageAt: lastTeam.createdAt, lastMessagePreview: messagePreview({ text: lastTeam.text, attachments: [] }).slice(0, 140) } },
+  );
+  // Read markers: the MD is up to date, the merchandisers have a few unread.
+  const readUpTo: Array<{ who: Person; at: Date }> = [
+    { who: md, at: lastTeam.createdAt },
+    { who: merch1, at: messageDocs[7]!.createdAt },
+    { who: merch2, at: messageDocs[9]!.createdAt },
+    { who: merch3, at: messageDocs[5]!.createdAt },
+  ];
+  await ChatRead.insertMany(readUpTo.map((r) => ({ user: r.who.id, conversation: room._id, lastReadAt: r.at })));
+  await Notification.insertMany(notifications);
+  await EmailLog.insertMany(emailDocs);
+  await Activity.insertMany(ctx.activity);
 
   return {
     users: userDocs.length,
     buyers: buyerDocs.length,
-    orders: orderDocs.length,
-    samples: sampleDocs.length,
-    tailors: tailorDocs.length,
-    productionLogs: logDocs.length,
-    activity: activityDocs.length,
+    orders: orders.length,
+    messages: messageDocs.length + dmDocs.length,
+    notifications: notifications.length,
+    emails: emailDocs.length,
+    activity: ctx.activity.length,
+    legacy: 0,
   };
 }

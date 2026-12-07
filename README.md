@@ -1,34 +1,37 @@
 # UK Textiles · Sample Tracker
 
-Sample development, sample-room production and sample-to-bulk conversion tracking for a Tiruppur knitwear exporter.
+Sample-order tracking (TNA), stage follow-up and sample-to-bulk conversion for a Tiruppur knitwear exporter.
 
-**Stack:** Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS v4 · MongoDB (Mongoose) on Railway · Recharts · Motion · deployed on Vercel.
+**Stack:** Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS v4 · MongoDB (Mongoose, GridFS for files) on Railway · Nodemailer (Gmail SMTP) · Recharts · Motion · deployed on Vercel.
 
-## What it does
+## Three logins
 
-The app follows the Tiruppur sampling flow end to end: **buyer → style / enquiry → samples → stages → courier → buyer feedback → bulk PO**.
-
-| Area | Highlights |
-| --- | --- |
-| **Samples & TNA** | Each sample type (proto, fit, size set, salesman, photo, PP, TOP, counter) is planned on working days from the admin-editable stage route. The default route is tech pack → pattern → yarn → knitting → dyeing / lab dip → compacting → cutting → printing / embroidery → stitching → checking → ironing / packing → courier dispatch → buyer feedback. Every stage records a planned and actual start and end, a status, and delay or overrun. Projected dispatch is rolled forward from what really happened. |
-| **Sample locator** | A live board showing which department holds each open sample, plus a "With buyer" column. |
-| **Work queues** | Each department role (pattern, fabric, cutting, embellishment, QC, finishing, dispatch) gets its own queue: overdue, in progress, ready, on hold and coming this week. Stages are started and completed in one click, with the date. |
-| **Dispatch & feedback** | Dispatch records the courier and AWB. Feedback is approved, revision or rejected; revision plans the next round with the same route. |
-| **45-day conversion** | Dispatching a sample marked *final* starts the bulk-conversion clock. Each style then shows one of: awaiting PO, not converted (45 days or more), converted on time, converted late, or lost. Rates are tracked per buyer. |
-| **Sample room** | Tailors, a daily production log (attendance, hours, overtime, pieces per sample) and a performance view. Efficiency is earned SAM minutes ÷ available minutes. Coverage is output value ÷ day wage, with a verdict of profit, marginal or loss. Wages are allocated to samples as stitching labour cost. |
-| **Costs** | Material, processing, trims, embellishment and courier costs per sample, plus allocated stitching labour and charges recovered from the buyer. |
-| **MD portal** | Executive overview, pipeline and delays (department attribution, planned vs actual durations), production and costs, conversion analytics, and the buyer portfolio. |
-| **Admin portal** | Users and roles, workflow stage editor, settings (conversion window, workday hours, ₹ per SAM minute, weekly off, feedback wait), activity log, and demo data load / remove. |
-
-### Roles
-
-| Role | Home | Can |
+| Portal | Who | What |
 | --- | --- | --- |
-| Administrator (from `.env`) | `/admin` | Everything; manages users, workflow and settings |
-| Managing Director | `/md` | Read-only executive dashboards and drill-downs |
-| Merchandiser | `/merchandising` | Buyers, styles, sample planning, dispatch, feedback, bulk POs |
-| Sample Room In-charge | `/sample-room` | Tailors, daily production, stitching stage |
-| Pattern Master, Fabric Coordinator, Cutting Master, Print & Embroidery, QC Inspector, Finishing Supervisor, Dispatch Coordinator | `/my-work` | Start / complete / hold their own department's stages |
+| **Admin** (`/admin`) | The administrator from `.env` | Creates and manages MD and merchandiser users. Sets up Gmail follow-up emails (`/admin/email`). Views and manages every sample order. Also has every MD monitoring view: Overview, TNA Sheet, Monitor and Bulk Conversion. |
+| **Merchandiser** (`/sample-orders`) | Merchandisers | **Sample Orders** (create, with tech pack and per-order stages) · **Buyers** · **Sample Order Status** (Done → forward, Delay, Remarks for every stage) · **Bulk Conversion** · **Notifications** · **Chat** |
+| **MD** (`/md`) | Managing Director | **Overview** dashboard · **Sample Orders** · **TNA Sheet** (planned vs actual, delays with reasons, remarks, progress) · **Monitor** (orders not followed up, stages not updated, delayed / pending / overdue) · **Bulk Conversion** · **Chat** · **Users**. The MD can email the responsible merchandiser about any order or stage. |
+
+Everything is connected: a merchandiser's update shows up at once on the MD's TNA, Monitor and Overview.
+
+## How a sample order works
+
+1. **Create:** order name, buyer, IO number, colour, style, description, season, tech pack files and delivery date. Choose the category: **Proto** (3–7 pcs) or **SMS** (15–20 pcs). Choose the fabric: **Regular** (8–10 days) or **Special** (15–18 days).
+2. **Stages:** the 19 default stages are pre-filled. Stage 5, Fabric Side, has the sub-stages Yarn PO, Knitting and Dyeing. None are mandatory. You can reorder, remove, rename, change the days, or add your own stages. Each stage is timed from the stages it follows ("Starts after"), or from the order date. Planned dates are calculated automatically when the order is saved.
+3. **Update** (Sample Order Status), stage by stage:
+   - **Done:** record the completion date. Optionally **forward to the next stage**, which starts it.
+   - **Delay:** enabled only once a stage is overdue. Done stays blocked until the merchandiser records a reason and the extra days needed. Those days move that stage and every stage that depends on it.
+   - **Remarks:** status notes, issues or complaints for any stage.
+   - **Costing Sheet:** upload the costing sheet and related documents.
+4. **Bulk conversion:** once the Costing Sheet is done, Order Confirmation starts the 45-day buyer-response window. Each order then moves through awaiting response → response received → converted or rejected.
+
+The stage library and timelines are in `src/lib/domain.ts` (`STAGE_LIBRARY`). The planning rules are in `src/lib/stages.ts`.
+
+## Email follow-ups (Gmail)
+
+In **Admin → Gmail Follow-ups**, enter a Gmail address and a **Gmail App Password**: Google Account → Security → 2-Step Verification → App passwords. The App Password is stored encrypted.
+
+Every morning (Vercel Cron, about 9:00 AM IST, see `vercel.json`) each merchandiser gets a personalised email listing their overdue, due-today and due-soon stages and the buyer responses that are due. The same reminders also appear in their Notifications. The admin can also send the follow-ups manually. MD questions about a stage are emailed with **Reply-To** set to the MD.
 
 ## Environment variables
 
@@ -39,8 +42,13 @@ The app follows the Tiruppur sampling flow end to end: **buyer → style / enqui
 | `SESSION_SECRET` | 32+ random characters for the session cookie |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_NAME` | The default administrator. The password is checked against the env value and never stored. |
 | `NEXT_PUBLIC_FACTORY_TIMEZONE` | Factory time zone, default `Asia/Kolkata` |
+| `CRON_SECRET` | Any random string. Vercel Cron sends it to `/api/cron/follow-ups`. |
+| `MAIL_SECRET` | *(optional)* Encrypts the stored Gmail App Password. Defaults to `SESSION_SECRET`. |
+| `APP_URL` | *(optional)* Public URL used for links in emails. On Vercel, the production URL is detected automatically. |
 
 Copy `.env.example` to `.env.local` for local work. On Vercel, add the same keys under *Project → Settings → Environment Variables*.
+
+**Files** (tech packs, costing sheets, chat images and voice notes) are stored in MongoDB GridFS, so no extra storage service is needed. They upload in 3 MB chunks, so files up to 25 MB work within Vercel's request-size limit.
 
 ## Running locally
 
@@ -49,34 +57,33 @@ npm install
 npm run dev        # http://localhost:3000, sign in with ADMIN_USERNAME / ADMIN_PASSWORD
 ```
 
-On a fresh database, sign in as the admin and go to **Control Center → Load demo data** to explore with realistic fictional buyers, samples, tailors and production logs. It also creates one demo sign-in per role (`demo.md`, `demo.merch1`, `demo.sampleroom`, `demo.qc`, …); their shared password is shown on the Control Center while demo data exists. Every demo record is flagged and removed with **Remove demo data**. Remove it before going live.
-
-Sample-room output is valued with each sample's **SAM**, the standard minutes for one tailor to make one complete sample piece. New samples default to the garment type's value in `src/lib/domain.ts` (for example, T-shirt 45, hoodie 100). These are about 3–4 times a bulk-line SAM, because sample pieces are made one at a time with machine changes. Edit the SAM on a sample if your room's times differ.
+On a fresh database, sign in as the admin and click **Load demo data** to explore with fictional buyers and sample orders, including delays, remarks, conversions and chat. This also creates the demo sign-ins `demo.md` and `demo.merch1`–`demo.merch3`; their password is shown on the admin page. Every demo record is flagged and is removed by **Remove demo data**. Remove it before going live.
 
 ## Project structure
 
 ```
 src/
-  proxy.ts                     optimistic auth + role routing (cookie only)
+  proxy.ts                       optimistic auth + role routing (cookie only)
   app/
-    (auth)/login               sign-in
-    (app)/                     signed-in area (shell + branded loader)
-      admin/ md/ merchandising/ sample-room/ my-work/
-      buyers/ orders/ samples/ tracker/ conversion/ account/
-    actions/                   Server Actions (each re-checks permissions)
-    api/health                 MongoDB connectivity check
-  components/
-    brand/                     UKT monogram, wordmark, animated loader
-    ui/                        design system (cards, tiles, forms, dialogs, filters, motion)
-    charts/                    Recharts kit + validated colour palette
-    samples/ orders/ forms/ shell/ md/ sample-room/ admin/
+    (auth)/login                 sign-in
+    (app)/                       signed-in area (shell + branded loader)
+      admin/  admin/email/       users & access, Gmail follow-ups
+      sample-orders/  buyers/    sample orders (list, new, detail, edit), buyers
+      status/  conversion/       stage updates, bulk conversion
+      notifications/  chat/      notifications, team chat
+      md/  md/tna/  monitor/  team/   MD overview, TNA sheet, monitor, users
+    actions/                     Server Actions (each re-checks permissions)
+    api/files                    chunked uploads + downloads (GridFS)
+    api/chat/sync  api/pulse     chat polling, unread badges
+    api/cron/follow-ups          daily follow-up job (Vercel Cron)
+    api/health                   MongoDB connectivity check
+  components/                    ui kit, charts, orders, files, chat, mail, md/tna, shell
   lib/
-    domain.ts roles.ts         vocabulary, stage route defaults, permissions, navigation
-    tna.ts planning.ts         stage health, projections, planning, conversion buckets (pure)
-    production.ts              SAM efficiency, wage coverage, labour allocation (pure)
-    models/                    Mongoose schemas
-    server/                    data loaders, auth, settings, analytics, demo data
-    dal.ts session.ts jwt.ts   Data Access Layer and sessions
+    domain.ts  roles.ts          vocabulary, stage library, permissions, navigation
+    stages.ts                    stage planning engine (pure)
+    models/                      Mongoose schemas
+    server/                      data loaders, files, mail, follow-ups, analytics, demo data
+    dal.ts  session.ts  jwt.ts   Data Access Layer and sessions
 ```
 
 ## Health check

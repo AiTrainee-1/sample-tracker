@@ -1,271 +1,381 @@
 import type { Metadata } from "next";
-import { CircleCheck, PackageOpen, Truck } from "lucide-react";
-import { BarChartX, ChartFrame, DataTable, DonutChart, LegendList, RankBars } from "@/components/charts/charts";
-import { CATEGORICAL, SEQUENTIAL, STATUS } from "@/components/charts/palette";
-import { ActivityFeed } from "@/components/activity-feed";
-import { statusSlices } from "@/components/md/colors";
-import { DelayedSampleList } from "@/components/md/delayed-list";
+import Link from "next/link";
+import { AlarmClock, ArrowUpRight, Hourglass, LayoutDashboard } from "lucide-react";
+import { BarChartX, ChartFrame, DataTable } from "@/components/charts/charts";
+import { STATUS } from "@/components/charts/palette";
 import { Funnel } from "@/components/md/funnel";
 import { MdHero } from "@/components/md/md-hero";
-import { CountUp, Reveal, Stagger, StaggerItem } from "@/components/ui/motion";
-import { ButtonLink, Card, CardHeader, EmptyState, SectionTitle, StatTile } from "@/components/ui/primitives";
+import { Stagger, StaggerItem } from "@/components/ui/motion";
+import { ButtonLink, Card, CardHeader, EmptyState, StatTile } from "@/components/ui/primitives";
 import { requirePermission } from "@/lib/dal";
-import { DEPARTMENTS, type DepartmentKey } from "@/lib/domain";
-import { formatMoneyCompact, formatPercent, safeRatio } from "@/lib/format";
-import { getExecutiveOverview, greetingFor } from "@/lib/server/analytics";
-import { getNow, loadActivity } from "@/lib/server/data";
+import { formatDateShort, formatPercent } from "@/lib/format";
+import { getOverview, greetingFor } from "@/lib/server/analytics";
+import { getNow, getToday } from "@/lib/server/data";
 
-export const metadata: Metadata = { title: "Executive Overview" };
+export const metadata: Metadata = { title: "Overview" };
 
-export default async function MdOverviewPage() {
-  const user = await requirePermission("viewExecutive");
+const IN_PROGRESS = "#257de0";
+const RESPONDED = "#6a4ce2";
+
+export default async function OverviewPage() {
+  const user = await requirePermission("monitor");
+  const today = getToday();
   const now = getNow();
-  const [d, activity] = await Promise.all([getExecutiveOverview(), loadActivity({}, 10)]);
-  const k = d.kpi;
-  const firstName = user.isSystemAdmin ? "Admin" : user.name.trim().split(/\s+/)[0] || user.name;
+  const ov = await getOverview(today, now);
+  const t = ov.totals;
+  const firstName = user.isSystemAdmin ? "Admin" : (user.name.split(/\s+/)[0] ?? user.name);
+  const waiting = t.awaiting + t.responded;
 
-  const weeks = d.weeks.map((w) => ({ label: w.label, onTime: w.onTime, late: w.late, total: w.onTime + w.late }));
-  const anyDispatch = weeks.some((w) => w.total > 0);
+  const hero = (
+    <MdHero
+      greeting={greetingFor(now)}
+      firstName={firstName}
+      today={today}
+      chips={[
+        { label: t.overdueStages === 1 ? "stage overdue" : "stages overdue", value: t.overdueStages, tone: "rose", href: "/monitor?view=overdue" },
+        { label: "due this week", value: t.dueThisWeek, tone: "amber", href: "/md/tna" },
+        { label: "awaiting buyer", value: waiting, tone: "violet", href: "/conversion" },
+        { label: "converted to bulk", value: t.converted, tone: "emerald", href: "/conversion" },
+      ]}
+    />
+  );
 
-  const locations = d.locations.map((l) => ({
-    label: l.label,
-    value: l.count,
-    color: l.key === "buyer" ? CATEGORICAL[6] : CATEGORICAL[0],
-    hint: l.key === "buyer" ? "Dispatched, awaiting feedback" : DEPARTMENTS[l.key as DepartmentKey].location,
-  }));
-  const anyLocated = locations.some((l) => l.value > 0);
+  if (t.all === 0)
+    return (
+      <div>
+        {hero}
+        <Card>
+          <EmptyState
+            icon={<LayoutDashboard />}
+            title="No sample orders yet"
+            description={
+              user.role === "admin"
+                ? "When merchandisers create sample orders, this overview fills in. To explore it now, load the demo data from the admin page."
+                : "When merchandisers create sample orders, this overview fills in automatically."
+            }
+            action={user.role === "admin" ? <ButtonLink href="/admin">Open admin</ButtonLink> : undefined}
+          />
+        </Card>
+      </div>
+    );
 
-  const slices = statusSlices(d.statusCounts).filter((s) => s.value > 0);
-
-  const f = d.funnel;
-  const funnel = [
-    { label: "Styles developed", hint: "orders not cancelled", value: f.developed, color: SEQUENTIAL[3] },
-    { label: "Final sample submitted", hint: "conversion clock started", value: f.submitted, color: SEQUENTIAL[5], share: f.developed ? safeRatio(f.submitted, f.developed) : null },
-    { label: `Converted ≤ ${d.windowDays}d`, hint: "bulk PO inside the window", value: f.onTime, color: STATUS.good, share: f.submitted ? safeRatio(f.onTime, f.submitted) : null },
-    { label: "Converted late", hint: "bulk PO after the window", value: f.late, color: STATUS.warning, share: f.submitted ? safeRatio(f.late, f.submitted) : null },
+  const legendState = [
+    { label: "In development", color: IN_PROGRESS },
+    { label: "Awaiting response", color: STATUS.warning },
+    { label: "Response received", color: RESPONDED },
+    { label: "Converted", color: STATUS.good },
+    { label: "Rejected", color: STATUS.critical },
   ];
-
-  const chips = [
-    k.delayed > 0 ? { label: "samples running late", value: k.delayed, tone: "rose" as const, href: "/md/pipeline" } : null,
-    k.awaitingFeedback > 0 ? { label: "awaiting buyer feedback", value: k.awaitingFeedback, tone: "violet" as const } : null,
-    k.closingSoon > 0 ? { label: "bulk windows closing in < 10 days", value: k.closingSoon, tone: "amber" as const, href: "/md/conversion" } : null,
-    k.delayed === 0 && k.samplesInWork > 0 ? { label: "samples in work, all on plan", value: k.samplesInWork, tone: "emerald" as const } : null,
-  ].filter((c) => c !== null);
+  const rowsHeight = (n: number) => Math.max(160, n * 36 + 44);
 
   return (
     <div>
-      <MdHero greeting={greetingFor(now)} firstName={firstName} today={d.today} chips={chips} />
+      {hero}
 
-      {/* ------------------------------------------------------------ KPIs */}
-      <SectionTitle>Pipeline today</SectionTitle>
-      <Stagger className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <Stagger className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StaggerItem>
-          <StatTile label="Active buyers" icon="Globe2" tone="sky" href="/md/buyers" value={<CountUp value={k.activeBuyers} />} hint={`${k.buyersWithWork} with samples in work`} />
-        </StaggerItem>
-        <StaggerItem>
-          <StatTile label="Styles in development" icon="FolderKanban" tone="indigo" value={<CountUp value={k.stylesInDevelopment} />} hint={`${k.awaitingPo} awaiting bulk PO`} />
-        </StaggerItem>
-        <StaggerItem>
-          <StatTile label="Samples in work" icon="Shirt" tone="blue" href="/tracker" value={<CountUp value={k.samplesInWork} />} hint={`${k.inProgress} in progress · ${k.onHold} on hold`} />
+          <StatTile label="Open sample orders" value={t.open} hint={`${t.development} in development`} icon="Shirt" tone="blue" href="/md/tna" />
         </StaggerItem>
         <StaggerItem>
           <StatTile
-            label="Delayed samples"
-            icon="CalendarClock"
-            tone={k.delayed > 0 ? "rose" : "emerald"}
-            href="/md/pipeline"
-            value={<CountUp value={k.delayed} />}
-            hint={k.samplesInWork ? `${formatPercent(safeRatio(k.delayed, k.samplesInWork))} of open samples` : "No open samples"}
+            label="Running late"
+            value={t.runningLate}
+            hint={`${t.onTrack} on track`}
+            icon="Clock"
+            tone={t.runningLate ? "rose" : "emerald"}
+            href="/md/tna?scope=late"
+          />
+        </StaggerItem>
+        <StaggerItem>
+          <StatTile label="Overdue stages" value={t.overdueStages} hint="past their planned end" icon="CircleX" tone={t.overdueStages ? "rose" : "emerald"} href="/monitor" />
+        </StaggerItem>
+        <StaggerItem>
+          <StatTile label="Due this week" value={t.dueThisWeek} hint="stage completions in 7 days" icon="CalendarClock" tone="amber" href="/md/tna" />
+        </StaggerItem>
+        <StaggerItem>
+          <StatTile
+            label="Awaiting buyer response"
+            value={waiting}
+            hint={t.windowOverdue ? `${t.windowOverdue} past the 45-day window` : `${t.responded} replied, decision pending`}
+            icon="Inbox"
+            tone={t.windowOverdue ? "rose" : "violet"}
+            href="/conversion"
           />
         </StaggerItem>
         <StaggerItem>
           <StatTile
-            label="Awaiting buyer feedback"
-            icon="Plane"
-            tone="violet"
-            value={<CountUp value={k.awaitingFeedback} />}
-            hint={k.awaitingFeedback ? `Oldest dispatched ${k.oldestSubmittedDays}d ago` : "Nothing with buyers"}
-          />
-        </StaggerItem>
-      </Stagger>
-
-      <div className="mt-6">
-        <SectionTitle>Performance &amp; money</SectionTitle>
-      </div>
-      <Stagger className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StaggerItem>
-          <StatTile
-            label="On-time dispatch · 90 days"
-            icon="Truck"
-            tone="orange"
-            value={k.onTimeRate === null ? "—" : <CountUp value={k.onTimeRate} format="percent" />}
-            hint={k.dispatched90 ? `${k.onTime90} of ${k.dispatched90} dispatched on plan` : "No dispatches in 90 days"}
-          />
-        </StaggerItem>
-        <StaggerItem>
-          <StatTile
-            label={`${d.windowDays}-day conversion rate`}
-            icon="Repeat2"
-            tone="teal"
-            href="/md/conversion"
-            value={k.conversionRate === null ? "—" : <CountUp value={k.conversionRate} format="percent" />}
-            hint={k.decided ? `${k.convertedOnTime} of ${k.decided} closed windows` : "No closed windows yet"}
-          />
-        </StaggerItem>
-        <StaggerItem>
-          <StatTile
-            label="Sample spend this month"
-            icon="IndianRupee"
-            tone="amber"
-            href="/md/production"
-            value={<CountUp value={d.spend.total} format="compact" />}
-            hint={`Material ${formatMoneyCompact(d.spend.material)} · Labour ${formatMoneyCompact(d.spend.labour)}`}
-          />
-        </StaggerItem>
-        <StaggerItem>
-          <StatTile
-            label="Bulk PO value won"
+            label="Conversion rate"
+            value={t.conversionRate === null ? "—" : formatPercent(t.conversionRate)}
+            hint={`${t.converted} converted · ${t.rejected} rejected`}
             icon="TrendingUp"
             tone="emerald"
-            href="/md/conversion"
-            value={<CountUp value={k.poValue} format="compact" />}
-            hint={`${k.converted} bulk ${k.converted === 1 ? "order" : "orders"} converted`}
+            href="/conversion"
           />
         </StaggerItem>
       </Stagger>
 
-      {/* ---------------------------------------------------------- charts */}
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
-        <Reveal className="lg:col-span-2">
-          <ChartFrame
-            className="h-full"
-            title="Samples dispatched per week"
-            subtitle="Last 12 weeks · actual dispatch against planned dispatch date"
-            legend={[
-              { label: "On time", color: STATUS.good },
-              { label: "Late", color: STATUS.critical },
-            ]}
-            table={
-              <DataTable
-                columns={[
-                  { key: "label", label: "Week of" },
-                  { key: "onTime", label: "On time", format: "number" },
-                  { key: "late", label: "Late", format: "number" },
-                  { key: "total", label: "Total", format: "number" },
-                ]}
-                rows={weeks}
-              />
-            }
-          >
-            {anyDispatch ? (
-              <BarChartX
-                data={weeks}
-                xKey="label"
-                stacked
-                height={270}
-                series={[
-                  { key: "onTime", label: "On time", color: STATUS.good },
-                  { key: "late", label: "Late", color: STATUS.critical },
-                ]}
-              />
-            ) : (
-              <EmptyState icon={<Truck />} title="No dispatches in the last 12 weeks" description="Courier dispatches will build this weekly on-time picture." className="py-10" />
-            )}
-          </ChartFrame>
-        </Reveal>
-
-        <Reveal delay={0.05}>
-          <ChartFrame
-            className="h-full"
-            title="Sample status"
-            subtitle={`All ${d.totalSamples} samples by current status`}
-            table={<DataTable columns={[{ key: "label", label: "Status" }, { key: "value", label: "Samples", format: "number" }]} rows={slices.map((s) => ({ label: s.label, value: s.value }))} />}
-          >
-            {slices.length ? (
-              <div className="grid items-center gap-4 sm:grid-cols-[170px_1fr] lg:grid-cols-1">
-                <DonutChart data={slices} height={170} centerLabel="samples" />
-                <LegendList data={slices} />
-              </div>
-            ) : (
-              <EmptyState title="No samples yet" description="Samples planned by merchandising will appear here." className="py-10" />
-            )}
-          </ChartFrame>
-        </Reveal>
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <Reveal>
-          <ChartFrame
-            className="h-full"
-            title="Where are the samples now"
-            subtitle="Open samples by the department holding them, plus samples with buyers"
-            table={<DataTable columns={[{ key: "label", label: "Location" }, { key: "value", label: "Samples", format: "number" }]} rows={locations.map((l) => ({ label: l.label, value: l.value }))} />}
-          >
-            {anyLocated ? (
-              <RankBars rows={locations} />
-            ) : (
-              <EmptyState icon={<PackageOpen />} title="No samples in the pipeline" description="Nothing is in work or with buyers right now." className="py-10" />
-            )}
-          </ChartFrame>
-        </Reveal>
-
-        <Reveal delay={0.05}>
-          <ChartFrame
-            className="h-full"
-            title="Sample-to-bulk funnel"
-            subtitle={`Styles developed through to a bulk PO · ${d.windowDays}-day window`}
-            table={
-              <DataTable
-                columns={[
-                  { key: "label", label: "Step" },
-                  { key: "value", label: "Styles", format: "number" },
-                  { key: "share", label: "Share of previous", format: "percent" },
-                ]}
-                rows={funnel.map((s) => ({ label: s.label, value: s.value, share: s.share ?? null }))}
-              />
-            }
-          >
-            {f.developed ? (
-              <>
-                <Funnel steps={funnel} />
-                <p className="mt-4 text-[11px] text-ink-500">Conversion shares are of styles whose final sample was submitted.</p>
-              </>
-            ) : (
-              <EmptyState title="No styles yet" description="Orders and their bulk conversion will be tracked here." className="py-10" />
-            )}
-          </ChartFrame>
-        </Reveal>
-      </div>
-
-      {/* ----------------------------------------------------------- lists */}
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Reveal className="lg:col-span-2">
-          <Card className="h-full overflow-hidden">
-            <CardHeader
-              title="Top delayed samples"
-              subtitle="Open samples furthest behind plan (overdue stage or late projected dispatch)"
-              icon="Clock"
-              tone="rose"
-              action={k.delayed > 0 ? <ButtonLink href="/md/pipeline" variant="soft" size="sm">All delays</ButtonLink> : null}
+      <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <ChartFrame
+          className="xl:col-span-2"
+          title="Sample orders by buyer"
+          subtitle="Every sample order (cancelled excluded), split by where it stands"
+          legend={legendState}
+          table={
+            <DataTable
+              columns={[
+                { key: "buyer", label: "Buyer" },
+                { key: "development", label: "Development", align: "right" },
+                { key: "awaiting", label: "Awaiting", align: "right" },
+                { key: "responded", label: "Responded", align: "right" },
+                { key: "converted", label: "Converted", align: "right" },
+                { key: "rejected", label: "Rejected", align: "right" },
+                { key: "total", label: "Total", align: "right" },
+              ]}
+              rows={ov.byBuyer}
             />
-            <div className="mt-3 border-t border-ink-100">
-              {d.topDelayed.length ? (
-                <DelayedSampleList samples={d.topDelayed} />
-              ) : (
-                <EmptyState icon={<CircleCheck />} title="Nothing is running late" description="Every open sample is on plan for its stage and dispatch date." className="py-12" />
-              )}
-            </div>
-          </Card>
-        </Reveal>
+          }
+        >
+          <BarChartX
+            data={ov.byBuyer}
+            xKey="buyer"
+            horizontal
+            stacked
+            height={rowsHeight(ov.byBuyer.length)}
+            series={[
+              { key: "development", label: "In development", color: IN_PROGRESS },
+              { key: "awaiting", label: "Awaiting response", color: STATUS.warning },
+              { key: "responded", label: "Response received", color: RESPONDED },
+              { key: "converted", label: "Converted", color: STATUS.good },
+              { key: "rejected", label: "Rejected", color: STATUS.critical },
+            ]}
+          />
+        </ChartFrame>
 
-        <Reveal delay={0.05}>
-          <Card className="h-full">
-            <CardHeader title="Recent activity" subtitle="Latest updates across the floor" icon="History" tone="amber" />
-            <div className="px-5 pt-4 pb-5">
-              <ActivityFeed items={activity} now={now} empty="Stage updates, dispatches and feedback will appear here." />
-            </div>
-          </Card>
-        </Reveal>
+        <Card className="p-5">
+          <h3 className="text-[15px] font-bold tracking-tight text-ink-900">Sample to bulk</h3>
+          <p className="mt-0.5 mb-4 text-xs text-ink-500">How far sample orders have travelled towards a bulk order</p>
+          <Funnel
+            steps={[
+              { label: "Sample orders", value: ov.funnel.created, color: IN_PROGRESS },
+              { label: "Reached order confirmation", hint: "sampling done", value: ov.funnel.reachedOc, color: "#5294e6", share: ov.funnel.created ? ov.funnel.reachedOc / ov.funnel.created : null },
+              { label: "Buyer responded", value: ov.funnel.responded, color: RESPONDED, share: ov.funnel.reachedOc ? ov.funnel.responded / ov.funnel.reachedOc : null },
+              { label: "Converted to bulk", value: ov.funnel.converted, color: STATUS.good, share: ov.funnel.responded ? ov.funnel.converted / ov.funnel.responded : null },
+            ]}
+          />
+          <p className="mt-4 text-[11px] text-ink-400">Percentages are of the step above.</p>
+        </Card>
+      </div>
+
+      <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <ChartFrame
+          title="Where orders are now"
+          subtitle="Orders in development by their current stage, plus those waiting on the buyer"
+          legend={[
+            { label: "On track", color: IN_PROGRESS },
+            { label: "Overdue", color: STATUS.critical },
+          ]}
+          table={
+            <DataTable
+              columns={[
+                { key: "stage", label: "Stage" },
+                { key: "onTrack", label: "On track", align: "right" },
+                { key: "overdue", label: "Overdue", align: "right" },
+              ]}
+              rows={ov.whereNow}
+            />
+          }
+        >
+          {ov.whereNow.length ? (
+            <BarChartX
+              data={ov.whereNow}
+              xKey="stage"
+              horizontal
+              stacked
+              height={rowsHeight(ov.whereNow.length)}
+              series={[
+                { key: "onTrack", label: "On track", color: IN_PROGRESS },
+                { key: "overdue", label: "Overdue", color: STATUS.critical },
+              ]}
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-ink-400">No order is in development or waiting on a buyer.</p>
+          )}
+        </ChartFrame>
+
+        <ChartFrame
+          title="Where the days are lost"
+          subtitle="Delay days recorded per stage (top 8), all sample orders"
+          table={
+            <DataTable
+              columns={[
+                { key: "stage", label: "Stage" },
+                { key: "days", label: "Delay days", align: "right" },
+                { key: "count", label: "Delays", align: "right" },
+                { key: "topReason", label: "Most common reason" },
+              ]}
+              rows={ov.delaysByStage}
+            />
+          }
+        >
+          {ov.delaysByStage.length ? (
+            <BarChartX
+              data={ov.delaysByStage}
+              xKey="stage"
+              horizontal
+              format="days"
+              height={rowsHeight(ov.delaysByStage.length)}
+              series={[{ key: "days", label: "Delay days", color: STATUS.serious, format: "days" }]}
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-ink-400">No delays recorded yet.</p>
+          )}
+        </ChartFrame>
+      </div>
+
+      <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <ChartFrame
+          title="Merchandiser workload"
+          subtitle="Open sample orders and overdue stages per merchandiser"
+          legend={[
+            { label: "Open orders", color: IN_PROGRESS },
+            { label: "Overdue stages", color: STATUS.critical },
+          ]}
+          action={
+            <Link href="/team" className="text-xs font-semibold text-brand hover:underline">
+              Team
+            </Link>
+          }
+          table={
+            <DataTable
+              columns={[
+                { key: "name", label: "Merchandiser" },
+                { key: "open", label: "Open orders", align: "right" },
+                { key: "late", label: "Running late", align: "right" },
+                { key: "overdue", label: "Overdue stages", align: "right" },
+              ]}
+              rows={ov.workload}
+            />
+          }
+        >
+          {ov.workload.length ? (
+            <BarChartX
+              data={ov.workload}
+              xKey="name"
+              height={260}
+              series={[
+                { key: "open", label: "Open orders", color: IN_PROGRESS },
+                { key: "overdue", label: "Overdue stages", color: STATUS.critical },
+              ]}
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-ink-400">No merchandisers yet.</p>
+          )}
+        </ChartFrame>
+
+        <ChartFrame
+          title="New sample orders vs converted"
+          subtitle="Last 6 months · by order date and by bulk decision date"
+          legend={[
+            { label: "New sample orders", color: IN_PROGRESS },
+            { label: "Converted to bulk", color: STATUS.good },
+          ]}
+          table={
+            <DataTable
+              columns={[
+                { key: "month", label: "Month" },
+                { key: "created", label: "New sample orders", align: "right" },
+                { key: "converted", label: "Converted", align: "right" },
+              ]}
+              rows={ov.monthly}
+            />
+          }
+        >
+          <BarChartX
+            data={ov.monthly}
+            xKey="month"
+            height={260}
+            series={[
+              { key: "created", label: "New sample orders", color: IN_PROGRESS },
+              { key: "converted", label: "Converted to bulk", color: STATUS.good },
+            ]}
+          />
+        </ChartFrame>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2 xl:items-start">
+        <Card className="pb-2">
+          <CardHeader
+            title="Overdue right now"
+            subtitle="Open stages past their planned end, longest first"
+            icon="AlarmClock"
+            tone="rose"
+            action={
+              <Link href="/monitor" className="inline-flex items-center gap-0.5 text-xs font-semibold text-brand hover:underline">
+                Monitor <ArrowUpRight className="size-3.5" />
+              </Link>
+            }
+          />
+          {ov.overdueNow.length ? (
+            <ul className="mt-3 divide-y divide-ink-100">
+              {ov.overdueNow.map((r) => (
+                <li key={`${r.orderId}-${r.stage}`}>
+                  <Link href={`/sample-orders/${r.orderId}`} className="flex items-center gap-3 px-5 py-2.5 transition-colors hover:bg-brand/[0.035]">
+                    <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: r.buyerColor }} title={r.buyerName} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="font-mono text-[12.5px] font-bold text-ink-900">{r.code}</span>
+                        <span className="truncate text-[13px] font-semibold text-ink-800">{r.stage}</span>
+                      </span>
+                      <span className="block truncate text-[11.5px] text-ink-500">
+                        {r.name} · {r.buyerName} · {r.merchandiser}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-mono text-[13px] font-bold text-rose-600">{r.daysOverdue}d late</span>
+                      <span className={r.delayRecorded ? "text-[10.5px] text-ink-500" : "text-[10.5px] font-semibold text-amber-700"}>
+                        {r.delayRecorded ? "delay recorded" : "no delay recorded"}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="flex items-center justify-center gap-2 px-5 py-10 text-sm text-emerald-700">
+              <AlarmClock className="size-4" aria-hidden /> Nothing is overdue right now.
+            </p>
+          )}
+        </Card>
+
+        <Card className="pb-2">
+          <CardHeader title="Recent delays" subtitle="The latest delays merchandisers recorded, with their reasons" icon="History" tone="amber" />
+          {ov.recentDelays.length ? (
+            <ul className="mt-3 divide-y divide-ink-100">
+              {ov.recentDelays.map((d, i) => (
+                <li key={`${d.orderId}-${d.at}-${i}`}>
+                  <Link href={`/sample-orders/${d.orderId}`} className="flex items-start gap-3 px-5 py-2.5 transition-colors hover:bg-brand/[0.035]">
+                    <span className="mt-1.5 size-2.5 shrink-0 rounded-[3px]" style={{ background: d.buyerColor }} title={d.buyerName} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="font-mono text-[12.5px] font-bold text-ink-900">{d.code}</span>
+                        <span className="truncate text-[13px] font-semibold text-ink-800">{d.stage}</span>
+                      </span>
+                      <span className="line-clamp-2 text-[12px] text-ink-600">{d.reason}</span>
+                      <span className="block text-[10.5px] text-ink-400">
+                        {d.byName} · {formatDateShort(d.at)} · {d.buyerName}
+                      </span>
+                    </span>
+                    <span className="shrink-0 rounded-md bg-orange-50 px-1.5 py-0.5 font-mono text-[11.5px] font-bold text-orange-700 ring-1 ring-orange-200">+{d.days}d</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="flex items-center justify-center gap-2 px-5 py-10 text-sm text-ink-400">
+              <Hourglass className="size-4" aria-hidden /> No delays recorded yet.
+            </p>
+          )}
+        </Card>
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ export default async function NewBuyerPage() {
   await requirePermission("manageBuyers");
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow="Buyers" title="Add a buyer" subtitle="The brand or importer you develop samples for." icon="Building2" tone="indigo" />
+      <PageHeader eyebrow="Buyers" title="Add buyer" subtitle="The buyer's contact details. Sample orders are raised against a buyer." icon="Building2" tone="sky" />
       <Card className="p-6">
         <BuyerForm action={createBuyer} cancelHref="/buyers" />
       </Card>

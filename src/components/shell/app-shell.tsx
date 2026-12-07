@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CalendarDays, LogOut, Menu, Search, X } from "lucide-react";
+import { Bell, CalendarDays, LogOut, Menu, Search, X } from "lucide-react";
 import { logout } from "@/app/actions/auth";
 import { Monogram, Wordmark } from "@/components/brand/logo";
 import { Icon } from "@/components/ui/icon";
@@ -12,8 +12,24 @@ import { TONE } from "@/components/ui/tone";
 import { cn } from "@/lib/format";
 import type { NavSection } from "@/lib/roles";
 import type { Tone } from "@/lib/domain";
+import { usePulse, type Pulse } from "./use-pulse";
 
-export type ShellUser = { name: string; username: string; roleLabel: string; portal: string; tone: Tone; home: string };
+export type ShellUser = {
+  name: string;
+  username: string;
+  roleLabel: string;
+  portal: string;
+  tone: Tone;
+  home: string;
+  canSearch: boolean;
+  /** Live counters this role can see (chat / notifications). */
+  features: { chat: boolean; notifications: boolean };
+};
+
+/** "99+" style count for small pills. */
+function countLabel(n: number) {
+  return n > 99 ? "99+" : String(n);
+}
 
 function isActive(pathname: string, href: string, exact?: boolean) {
   return exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
@@ -28,7 +44,7 @@ function activeHref(pathname: string, nav: NavSection[]) {
   return best;
 }
 
-function SidebarContent({ user, nav, onNavigate, layoutKey }: { user: ShellUser; nav: NavSection[]; onNavigate?: () => void; layoutKey: string }) {
+function SidebarContent({ user, nav, onNavigate, layoutKey, pulse }: { user: ShellUser; nav: NavSection[]; onNavigate?: () => void; layoutKey: string; pulse: Pulse }) {
   const pathname = usePathname();
   const active = activeHref(pathname, nav);
 
@@ -59,6 +75,7 @@ function SidebarContent({ user, nav, onNavigate, layoutKey }: { user: ShellUser;
             <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const on = item.href === active;
+                const count = item.badge ? pulse[item.badge] : 0;
                 return (
                   <li key={item.href}>
                     <Link
@@ -94,6 +111,14 @@ function SidebarContent({ user, nav, onNavigate, layoutKey }: { user: ShellUser;
                         <Icon name={item.icon} />
                       </span>
                       <span className="relative truncate">{item.label}</span>
+                      {count > 0 && (
+                        <span
+                          className="relative ml-auto min-w-5 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-1.5 py-0.5 text-center font-mono text-[10.5px] leading-none font-bold text-white shadow-[0_4px_10px_-4px_rgb(244_63_94/0.8)]"
+                          aria-label={`${count} unread`}
+                        >
+                          {countLabel(count)}
+                        </span>
+                      )}
                     </Link>
                   </li>
                 );
@@ -143,15 +168,15 @@ function SearchBox({ className }: { className?: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         const term = q.trim();
-        if (term) router.push(`/samples?q=${encodeURIComponent(term)}`);
+        if (term) router.push(`/sample-orders?q=${encodeURIComponent(term)}`);
       }}
     >
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-400" aria-hidden />
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Find sample, style or buyer…"
-        aria-label="Search samples"
+        placeholder="Find sample order, IO no., style or buyer…"
+        aria-label="Search sample orders"
         className="h-9 w-full rounded-xl border border-ink-200/80 bg-white/70 pr-3 pl-9 text-sm text-ink-800 shadow-[inset_0_1px_2px_rgb(16_24_40/0.04)] transition-all placeholder:text-ink-400 focus:border-brand/50 focus:bg-white focus:ring-4 focus:ring-brand/10 focus:outline-none"
       />
     </form>
@@ -161,6 +186,7 @@ function SearchBox({ className }: { className?: string }) {
 export function AppShell({ user, nav, today, children }: { user: ShellUser; nav: NavSection[]; today: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
+  const pulse = usePulse(user.features.chat || user.features.notifications, pathname);
 
   // Close the drawer on navigation.
   const [lastPath, setLastPath] = useState(pathname);
@@ -188,7 +214,7 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
         <div aria-hidden className="pointer-events-none absolute -top-24 -left-24 size-72 rounded-full bg-sky-500/20 blur-3xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-24 -right-28 size-72 rounded-full bg-violet-600/20 blur-3xl" />
         <div className="relative h-full">
-          <SidebarContent user={user} nav={nav} layoutKey="desk" />
+          <SidebarContent user={user} nav={nav} layoutKey="desk" pulse={pulse} />
         </div>
       </aside>
 
@@ -218,7 +244,7 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
               >
                 <X className="size-5" />
               </button>
-              <SidebarContent user={user} nav={nav} onNavigate={() => setOpen(false)} layoutKey="mobile" />
+              <SidebarContent user={user} nav={nav} onNavigate={() => setOpen(false)} layoutKey="mobile" pulse={pulse} />
             </motion.aside>
           </>
         )}
@@ -228,24 +254,45 @@ export function AppShell({ user, nav, today, children }: { user: ShellUser; nav:
         {/* Top bar */}
         <header className="sticky top-0 z-20 border-b border-white/60 bg-white/65 backdrop-blur-xl">
           <div className="flex h-14 items-center gap-3 px-4 md:px-8">
-            <button onClick={() => setOpen(true)} className="grid size-9 place-items-center rounded-xl text-ink-600 hover:bg-ink-100 lg:hidden" aria-label="Open menu">
+            <button onClick={() => setOpen(true)} className="relative grid size-9 place-items-center rounded-xl text-ink-600 hover:bg-ink-100 lg:hidden" aria-label="Open menu">
               <Menu className="size-5" />
+              {pulse.chat > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-rose-500 ring-2 ring-white" aria-hidden />}
             </button>
             <Link href={user.home} className="flex items-center gap-2 lg:hidden">
               <Monogram className="w-8" shine={false} />
               <span className="text-sm font-bold text-ink-900">{user.portal}</span>
             </Link>
-            <SearchBox className="ml-auto hidden w-full max-w-sm sm:block lg:ml-0" />
+            {user.canSearch && <SearchBox className="ml-auto hidden w-full max-w-sm sm:block lg:ml-0" />}
             <div className="ml-auto hidden items-center gap-2 rounded-xl border border-ink-200/70 bg-white/70 px-3 py-1.5 text-xs font-semibold text-ink-600 md:flex">
               <CalendarDays className="size-3.5 text-brand" aria-hidden />
               {today}
             </div>
+            {user.features.notifications && (
+              <Link
+                href="/notifications"
+                title={pulse.notifications ? `${pulse.notifications} unread notifications` : "Notifications"}
+                aria-label={pulse.notifications ? `Notifications, ${pulse.notifications} unread` : "Notifications"}
+                className={cn(
+                  "relative grid size-9 shrink-0 place-items-center rounded-xl border border-ink-200/70 bg-white/70 text-ink-600 transition-colors hover:border-brand/40 hover:text-brand",
+                  pathname === "/notifications" && "border-brand/40 text-brand",
+                  "max-md:ml-auto",
+                )}
+              >
+                <Bell className="size-4.5" aria-hidden />
+                {pulse.notifications > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-5 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-1 py-0.5 text-center font-mono text-[10px] leading-none font-bold text-white ring-2 ring-white">
+                    {countLabel(pulse.notifications)}
+                  </span>
+                )}
+              </Link>
+            )}
           </div>
         </header>
 
-        <main className="flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+        {/* The chat fills the viewport: no page padding on phones and no footer. */}
+        <main className={cn("flex-1", pathname === "/chat" ? "md:px-8 md:py-6" : "px-4 py-6 md:px-8 md:py-8")}>{children}</main>
 
-        <footer className="px-4 pb-6 text-[11px] text-ink-400 md:px-8">UK Textiles · Sample Tracker</footer>
+        {pathname !== "/chat" && <footer className="px-4 pb-6 text-[11px] text-ink-400 md:px-8">UK Textiles · Sample Tracker</footer>}
       </div>
     </div>
   );

@@ -34,8 +34,20 @@ export function ActionForm({
   toastSuccess?: boolean;
   id?: string;
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as FormState);
   const router = useRouter();
+  // Toasts and navigation run as soon as the action resolves - not in an effect - so they
+  // still happen when the form itself disappears with the update (e.g. a stage's "Done"
+  // dialog once that stage is complete).
+  const [state, formAction, pending] = useActionState(async (prev: FormState, formData: FormData) => {
+    const next = await action(prev, formData);
+    if (next.ok) {
+      if (next.message && toastSuccess) toast.success(next.message);
+      if (next.redirectTo) router.push(next.redirectTo);
+    } else if (next.message) {
+      toast.error(next.message);
+    }
+    return next;
+  }, {} as FormState);
   const last = useRef<FormState | null>(null);
   const onSuccessRef = useRef(onSuccess);
   useEffect(() => {
@@ -43,16 +55,10 @@ export function ActionForm({
   });
 
   useEffect(() => {
-    if (state === last.current || (!state.message && !state.ok)) return;
+    if (state === last.current || !state.ok) return;
     last.current = state;
-    if (state.ok) {
-      if (state.message && toastSuccess) toast.success(state.message);
-      onSuccessRef.current?.(state);
-      if (state.redirectTo) router.push(state.redirectTo);
-    } else if (state.message) {
-      toast.error(state.message);
-    }
-  }, [state, router, toastSuccess]);
+    onSuccessRef.current?.(state);
+  }, [state]);
 
   return (
     <FormCtx.Provider value={{ state, pending }}>

@@ -1,4 +1,5 @@
-import { Schema, model, models, type Model, type Types } from "mongoose";
+import { Schema, type Model, type Types } from "mongoose";
+import { defineModel } from "./define";
 import { CURRENCIES, type Currency } from "@/lib/domain";
 
 export interface IBuyer {
@@ -40,4 +41,4 @@ const BuyerSchema = new Schema<IBuyer>(
 );
 BuyerSchema.index({ name: 1 });
 
-export const Buyer: Model<IBuyer> = (models.Buyer as Model<IBuyer>) || model<IBuyer>("Buyer", BuyerSchema);
+export const Buyer: Model<IBuyer> = defineModel<IBuyer>("Buyer", BuyerSchema);

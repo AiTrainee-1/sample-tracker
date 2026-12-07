@@ -1,4 +1,4 @@
-// Executive greeting banner for /md. Server component.
+// Greeting banner for the MD / admin overview (/md). Server component.
 import Link from "next/link";
 import { ArrowRight, CalendarDays } from "lucide-react";
 import { cn, formatDate, formatWeekday } from "@/lib/format";
@@ -36,7 +36,7 @@ export function MdHero({ greeting, firstName, today, chips }: { greeting: string
             <span className="bg-gradient-to-r from-sky-300 via-indigo-200 to-violet-300 bg-clip-text text-transparent">{firstName}</span>
           </h1>
           <p className="mt-2 max-w-xl text-sm text-slate-300">
-            Where every sample, style and bulk order stands on {formatDate(today)}: delays, spend and conversion at a glance.
+            Where every sample order stands on {formatDate(today)}: stage progress, delays and bulk conversion at a glance.
           </p>
           {chips.length > 0 && (
             <ul className="mt-5 flex flex-wrap gap-2">
@@ -67,17 +67,23 @@ export function MdHero({ greeting, firstName, today, chips }: { greeting: string
 
         <div className="flex flex-wrap gap-2">
           <Link
-            href="/md/pipeline"
+            href="/md/tna"
             className="group inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-navy-900 shadow-lg shadow-black/20 transition-all hover:-translate-y-0.5"
           >
-            Pipeline &amp; delays
+            TNA Sheet
             <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
           </Link>
           <Link
-            href="/md/conversion"
+            href="/monitor"
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/20 transition-colors hover:bg-white/20"
           >
-            Conversion
+            Monitor
+          </Link>
+          <Link
+            href="/conversion"
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/20 transition-colors hover:bg-white/20"
+          >
+            Bulk conversion
           </Link>
         </div>
       </div>

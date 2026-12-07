@@ -3,7 +3,7 @@
 import { connectDB } from "@/lib/db";
 import { requirePermission } from "@/lib/dal";
 import { Buyer } from "@/lib/models/buyer";
-import { Order } from "@/lib/models/order";
+import { SampleOrder } from "@/lib/models/sample-order";
 import { logActivity, touch } from "@/lib/server/core";
 import { buyerSchema, fieldErrors, formValues, isObjectId, type FormState } from "@/lib/validations";
 
@@ -81,7 +81,7 @@ export async function deleteBuyer(id: string): Promise<FormState> {
   const user = await requirePermission("manageBuyers");
   if (!isObjectId(id)) return { message: "Buyer not found" };
   await connectDB();
-  if (await Order.exists({ buyer: id })) return { message: "This buyer has orders. Archive it instead of deleting." };
+  if (await SampleOrder.exists({ buyer: id })) return { message: "This buyer has sample orders. Archive it instead of deleting." };
   const buyer = await Buyer.findByIdAndDelete(id);
   if (buyer) await logActivity(user, { kind: "buyer", action: "delete", message: `Deleted buyer ${buyer.name}` });
   touch();

@@ -1,13 +1,8 @@
 // Zod helpers and shared schemas. Pure (no server-only): forms import the
 // FormState type, Server Actions import the schemas.
 import { z } from "zod";
-import {
-  CURRENCIES,
-  GARMENT_TYPE_KEYS,
-  PRIORITIES,
-  SAMPLE_TYPE_KEYS,
-} from "@/lib/domain";
-import { ROLES } from "@/lib/roles";
+import { CURRENCIES } from "@/lib/domain";
+import { MANAGED_ROLES } from "@/lib/roles";
 
 export const isObjectId = (value: unknown): value is string => typeof value === "string" && /^[a-f\d]{24}$/i.test(value);
 
@@ -63,7 +58,7 @@ export const loginSchema = z.object({
 export const userCreateSchema = z.object({
   name: requiredText("Name", 80, 2),
   username: z.string().trim().toLowerCase().regex(USERNAME_RE, "3-32 characters: a-z, 0-9, dot, dash or underscore"),
-  role: z.enum(ROLES, { error: "Choose a role" }),
+  role: z.enum(MANAGED_ROLES, { error: "Choose merchandiser or MD" }),
   password: z.string().min(8, "Password must be at least 8 characters").max(128),
   phone: optionalText(20),
   email: z.preprocess(blankToUndefined, z.email({ error: "Enter a valid email" }).optional()),
@@ -81,7 +76,7 @@ export const passwordChangeSchema = z
   })
   .refine((d) => d.password === d.confirm, { path: ["confirm"], error: "Passwords do not match" });
 
-/* ---------------------------------------------------------------- buyers & orders */
+/* ---------------------------------------------------------------- buyers */
 
 export const buyerSchema = z.object({
   name: requiredText("Buyer name", 120, 2),
@@ -92,45 +87,6 @@ export const buyerSchema = z.object({
   phone: optionalText(30),
   currency: z.enum(CURRENCIES),
   notes: optionalText(2000),
-});
-
-export const orderSchema = z.object({
-  buyer: objectId("Buyer"),
-  styleNo: requiredText("Style number", 60),
-  styleName: requiredText("Style name", 160, 2),
-  garmentType: z.enum(GARMENT_TYPE_KEYS, { error: "Choose a garment type" }),
-  fabric: optionalText(200),
-  gsm: optionalNumber("GSM", { min: 60, max: 600, int: true }),
-  colors: optionalText(300),
-  sizeRange: optionalText(60),
-  season: optionalText(20),
-  expectedQty: optionalNumber("Expected quantity", { min: 0, int: true }),
-  targetPrice: optionalNumber("Target price", { min: 0 }),
-  currency: z.enum(CURRENCIES),
-  priority: z.enum(PRIORITIES),
-  enquiryDate: isoDate("Enquiry date"),
-  merchandiser: z.preprocess(blankToUndefined, z.string().refine(isObjectId, "Choose a merchandiser").optional()),
-  notes: optionalText(4000),
-});
-
-/* ---------------------------------------------------------------- samples */
-
-export const sampleSchema = z.object({
-  order: objectId("Order"),
-  type: z.enum(SAMPLE_TYPE_KEYS, { error: "Choose a sample type" }),
-  round: requiredNumber("Round", { min: 1, max: 20, int: true }),
-  isFinal: checkbox,
-  quantity: requiredNumber("Quantity", { min: 1, max: 5000, int: true }),
-  sizes: optionalText(80),
-  color: optionalText(80),
-  priority: z.enum(PRIORITIES),
-  requiredBy: optionalIsoDate("Required-by date"),
-  plannedStart: isoDate("Start date"),
-  sam: optionalNumber("SAM", { min: 0, max: 600 }),
-  stitchRate: optionalNumber("Stitch rate", { min: 0, max: 100000 }),
-  chargesRecovered: optionalNumber("Charges recovered", { min: 0 }),
-  merchandiser: z.preprocess(blankToUndefined, z.string().refine(isObjectId, "Choose a merchandiser").optional()),
-  notes: optionalText(4000),
 });
 
 /* ---------------------------------------------------------------- shared form state */
