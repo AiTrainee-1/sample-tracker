@@ -40,10 +40,10 @@ export default async function SampleOrdersPage({ searchParams }: { searchParams:
   const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE));
   const rows = shown.slice((Math.min(page, pages) - 1) * PER_PAGE, Math.min(page, pages) * PER_PAGE);
 
-  const open = scoped.filter((o) => o.state === "development" || o.state === "awaiting" || o.state === "responded");
+  const open = scoped.filter((o) => o.state === "development" || o.state === "pending");
   const overdueStages = open.reduce((n, o) => n + o.overdueCount, 0);
   const lateOrders = open.filter((o) => o.overdueCount > 0).length;
-  const waiting = scoped.filter((o) => o.state === "awaiting" || o.state === "responded").length;
+  const waiting = scoped.filter((o) => o.state === "pending").length;
   const converted = scoped.filter((o) => o.state === "converted").length;
   const canCreate = can(user.role, "createOrders");
 
@@ -74,8 +74,8 @@ export default async function SampleOrdersPage({ searchParams }: { searchParams:
           tone={overdueStages ? "rose" : "emerald"}
           href={can(user.role, "updateStages") ? "/status" : undefined}
         />
-        <StatTile label="Awaiting buyer response" value={waiting} hint="after order confirmation" icon="Repeat2" tone="sky" href="/conversion" />
-        <StatTile label="Converted to bulk" value={converted} icon="BadgeCheck" tone="emerald" href="/conversion" />
+        <StatTile label="Bulk pending" value={waiting} hint="at Order Confirmation" icon="Hourglass" tone="amber" href="/conversion" />
+        <StatTile label="Bulk done" value={converted} hint="converted to bulk" icon="BadgeCheck" tone="emerald" href="/conversion?tab=done" />
       </div>
 
       <FilterBar>
@@ -105,7 +105,13 @@ export default async function SampleOrdersPage({ searchParams }: { searchParams:
           <EmptyState
             icon={<Shirt />}
             title={scoped.length ? "No sample orders match" : isMerch && scope === "mine" ? "You have no sample orders yet" : "No sample orders yet"}
-            description={scoped.length ? "Try another filter or search." : canCreate ? "Create the first one: details, tech pack and the stages it needs." : "Sample orders appear here as merchandisers create them."}
+            description={
+              scoped.length
+                ? "Try another filter or search."
+                : canCreate
+                  ? "Create the first one: details, tech pack and the stages it needs."
+                  : "Sample orders appear here as merchandisers create them."
+            }
             action={
               canCreate &&
               !scoped.length && (

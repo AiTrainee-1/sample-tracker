@@ -1,6 +1,6 @@
 // Activity timeline (server-safe). Pass `now` (ms) from the server.
 import Link from "next/link";
-import { AlarmClock, BadgeCheck, Ban, Clock, LogIn, Mail, MessageSquare, Pencil, Plus, RotateCcw, UserCog, Workflow, type LucideIcon } from "lucide-react";
+import { AlarmClock, BadgeCheck, Ban, Clock, Hourglass, LogIn, Mail, MessageSquare, Pencil, Plus, RotateCcw, UserCog, Workflow, type LucideIcon } from "lucide-react";
 import { cn, formatDateTime, timeAgo } from "@/lib/format";
 import type { ActivityView } from "@/lib/types";
 
@@ -19,6 +19,7 @@ const KIND: Record<string, { icon: LucideIcon; cls: string }> = {
 function iconFor(a: ActivityView) {
   if (a.action === "cancel" || a.action === "lost" || a.action === "rejected") return { icon: Ban, cls: "from-rose-500 to-red-500" };
   if (a.action === "reopen") return { icon: RotateCcw, cls: "from-orange-500 to-amber-500" };
+  if (a.action === "pending" || a.action === "response") return { icon: Hourglass, cls: "from-amber-500 to-orange-500" };
   if (a.action === "delay") return { icon: AlarmClock, cls: "from-rose-500 to-orange-500" };
   if (a.action === "remark") return { icon: MessageSquare, cls: "from-violet-500 to-purple-500" };
   if (a.action === "approved" || a.action === "converted" || a.action === "complete") return { icon: BadgeCheck, cls: "from-emerald-500 to-teal-500" };
@@ -28,7 +29,12 @@ function iconFor(a: ActivityView) {
 export function ActivityFeed({ items, now, empty = "Nothing recorded yet.", className }: { items: ActivityView[]; now: number; empty?: string; className?: string }) {
   if (!items.length) return <p className="py-8 text-center text-sm text-ink-400">{empty}</p>;
   return (
-    <ol className={cn("relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-gradient-to-b before:from-ink-200 before:to-transparent", className)}>
+    <ol
+      className={cn(
+        "relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-gradient-to-b before:from-ink-200 before:to-transparent",
+        className,
+      )}
+    >
       {items.map((a) => {
         const { icon: I, cls } = iconFor(a);
         const href = a.orderId ? `/sample-orders/${a.orderId}` : a.buyerId ? `/buyers/${a.buyerId}` : null;

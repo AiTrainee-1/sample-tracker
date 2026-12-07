@@ -1,28 +1,32 @@
-// Read-only summary of a sample order's bulk conversion, with the merchandiser's
-// actions when allowed. Server-safe (no hooks); renders the client ConversionActions.
+// Read-only summary of a sample order's bulk conversion (Pending / Done / Cancelled), with
+// the merchandiser's actions when allowed. Server-safe (no hooks); renders the client ConversionActions.
 import type { ReactNode } from "react";
 import { ConversionBadge } from "@/components/orders/badges";
 import { ConversionActions } from "@/components/orders/stage-board-conversion";
 import { KeyValue } from "@/components/ui/primitives";
+import { CONVERSION_META, isConversionPending } from "@/lib/domain";
 import { cn, formatDate, formatNumber } from "@/lib/format";
 import type { OrderView } from "@/lib/types";
 
 export function ConversionDetails({ order: o, today, canConvert }: { order: OrderView; today: string; canConvert: boolean }) {
   const c = o.conversion;
   const oc = o.stages.find((s) => s.role === "confirmation");
-  const open = c.status === "awaiting" || c.status === "responded";
+  const pending = isConversionPending(c.status);
   return (
     <div className="space-y-3">
-      <ConversionBadge status={c.status} />
+      <div className="flex flex-wrap items-center gap-2">
+        <ConversionBadge status={c.status} />
+        <span className="text-[12.5px] text-ink-500">{CONVERSION_META[c.status].hint}</span>
+      </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         {c.status === "not_reached" ? (
           <KeyValue label="Opens" className="col-span-2">
-            {oc ? `${formatDate(oc.plannedStart)} (when the costing sheet is done)` : "When the costing sheet is done"}
+            {oc ? `${formatDate(oc.plannedStart)} (when the Costing Sheet is done)` : "When the Costing Sheet is done"}
           </KeyValue>
         ) : (
           <>
             <KeyValue label="Reached">{formatDate(c.reachedAt)}</KeyValue>
-            {open ? (
+            {pending ? (
               <KeyValue label="Window ends">
                 <span className={cn(c.daysLeft !== null && c.daysLeft < 0 && "text-rose-700")}>
                   {formatDate(c.dueAt)}
@@ -30,11 +34,11 @@ export function ConversionDetails({ order: o, today, canConvert }: { order: Orde
                 </span>
               </KeyValue>
             ) : (
-              <KeyValue label="Decided">{formatDate(c.decidedAt)}</KeyValue>
+              <KeyValue label={c.status === "converted" ? "Done on" : "Cancelled on"}>{formatDate(c.decidedAt)}</KeyValue>
             )}
           </>
         )}
-        {c.respondedAt && <KeyValue label="Response on">{formatDate(c.respondedAt)}</KeyValue>}
+        {pending && c.respondedAt && <KeyValue label="Last update">{formatDate(c.respondedAt)}</KeyValue>}
         {c.status === "converted" && (
           <>
             <KeyValue label="Bulk PO">{c.poNumber || "—"}</KeyValue>
@@ -43,9 +47,9 @@ export function ConversionDetails({ order: o, today, canConvert }: { order: Orde
         )}
         {c.byName && c.status !== "not_reached" && <KeyValue label="Updated by">{c.byName}</KeyValue>}
       </dl>
-      {c.response && <Quote label="Buyer response">{c.response}</Quote>}
-      {c.status === "rejected" && c.reason && <Quote label="Reason">{c.reason}</Quote>}
-      {o.cancelled && <p className="text-[12.5px] text-ink-500">The order is cancelled, so the bulk decision is frozen.</p>}
+      {pending && c.response && <Quote label="Latest update">{c.response}</Quote>}
+      {c.status === "rejected" && c.reason && <Quote label="Why not converted">{c.reason}</Quote>}
+      {o.cancelled && <p className="text-[12.5px] text-ink-500">The sample order is cancelled, so its bulk conversion is frozen.</p>}
       {canConvert && !o.cancelled && c.status !== "not_reached" && (
         <div className="border-t border-ink-100 pt-3">
           <ConversionActions order={o} today={today} size="sm" />

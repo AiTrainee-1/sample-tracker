@@ -3,15 +3,14 @@
 // The stage list of ONE sample order. Merchandiser mode: Done (→ forward),
 // Delay (only once overdue), Remarks, Reopen, costing files. Read-only mode
 // (MD / admin): the same information plus MD questions and "Ask merchandiser".
-import Link from "next/link";
-import { ArrowUpRight, CornerDownRight, Mail, MessageSquareText, Repeat2 } from "lucide-react";
+import { CornerDownRight, Lock, Mail, MessageSquareText, Repeat2 } from "lucide-react";
 import { STATUS } from "@/components/charts/palette";
 import { FileList } from "@/components/files/file-list";
 import { AskMerchandiserButton } from "@/components/mail/ask-merchandiser";
 import { CONVERSION_META, FABRIC_TYPES, type StageHealth } from "@/lib/domain";
-import { cn, formatDateShort, formatDateTime } from "@/lib/format";
+import { cn, formatDateShort, formatDateTime, formatNumber } from "@/lib/format";
 import type { OrderView, StageView } from "@/lib/types";
-import { DelayChip, StageHealthBadge } from "./badges";
+import { ConversionBadge, DelayChip, StageHealthBadge } from "./badges";
 import { ConversionActions } from "./stage-board-conversion";
 import { CostingFilesButton, DelayButton, DoneButton, ReopenStageButton, RemarksButton } from "./stage-board-dialogs";
 
@@ -47,7 +46,7 @@ export function StageBoard({ order, today, mode }: { order: OrderView; today: st
         <p className="mb-3 rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-2.5 text-[12.5px] text-ink-600">
           {order.state === "cancelled"
             ? `This sample order is cancelled${order.cancelReason ? `: ${order.cancelReason}` : ""}. Stages are read-only.`
-            : `Bulk decision recorded (${CONVERSION_META[order.conversion.status].label.toLowerCase()}). Stages are read-only; reopen the decision in Bulk Conversion to change them.`}
+            : `Order Confirmation is marked ${CONVERSION_META[order.conversion.status].label} (${CONVERSION_META[order.conversion.status].hint.toLowerCase()}). The other stages are read-only; set it back to Pending to change them.`}
         </p>
       )}
       <ol className="space-y-2">
@@ -101,7 +100,8 @@ function StageRow({ order, stage: s, today, mode, closed }: { order: OrderView; 
                   {FABRIC_TYPES[order.fabricType].label} · finishes with its sub-stages
                 </span>
               ) : null}
-              <StageHealthBadge health={s.health} />
+              {/* A decided Order Confirmation shows its bulk status (Done / Cancelled) below instead of "Done on time". */}
+              {!(isConfirmation && (order.conversion.status === "converted" || order.conversion.status === "rejected")) && <StageHealthBadge health={s.health} />}
               <DelayChip days={s.delayDays} />
               {s.shiftDays > 0 && (
                 <span className="text-[11px] font-medium text-ink-500" title="Moved later because an earlier stage was delayed">
@@ -166,16 +166,7 @@ function StageRow({ order, stage: s, today, mode, closed }: { order: OrderView; 
 
             {isCosting && s.files.length > 0 && <FileList files={s.files} className="mt-2" />}
 
-            {isConfirmation && order.conversion.status !== "not_reached" && (
-              <p className="mt-2 text-[12px] text-ink-600">
-                <Repeat2 className="mr-1 inline size-3.5 text-emerald-600" aria-hidden />
-                Bulk conversion: <b>{CONVERSION_META[order.conversion.status].label}</b>
-                {order.conversion.poNumber ? ` · PO ${order.conversion.poNumber}` : ""}
-                {order.conversion.reason ? ` · ${order.conversion.reason}` : ""}
-                {order.conversion.daysLeft !== null &&
-                  (order.conversion.daysLeft >= 0 ? ` · ${order.conversion.daysLeft}d left in the 45-day window` : ` · ${-order.conversion.daysLeft}d past the window`)}
-              </p>
-            )}
+            {isConfirmation && <ConversionLine order={order} />}
 
             {mode === "view" && s.queries.length > 0 && (
               <ul className="mt-2 space-y-1">
@@ -215,33 +206,20 @@ function EditActions({ order, stage: s, today, closed }: { order: OrderView; sta
   const isConfirmation = s.role === "confirmation";
   const isCosting = s.role === "costing";
   if (!s.isLeaf) return <RemarksButton order={order} stage={s} readOnly={closed} />;
-  if (closed) {
+  // Order Confirmation: Done / Cancel / Pending (locked until the Costing Sheet is done) + Remarks.
+  if (isConfirmation) {
     return (
       <>
-        {isConfirmation && (order.state === "converted" || order.state === "rejected") && <ConversionActions order={order} today={today} />}
-        {isCosting && <CostingFilesButton order={order} stage={s} readOnly />}
-        <RemarksButton order={order} stage={s} readOnly />
+        <ConversionActions order={order} today={today} />
+        <RemarksButton order={order} stage={s} readOnly={order.cancelled} />
       </>
     );
   }
-  if (isConfirmation) {
-    const reached = order.conversion.status === "awaiting" || order.conversion.status === "responded";
+  if (closed) {
     return (
       <>
-        {reached ? (
-          <Link
-            href={`/conversion?o=${order.id}`}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/15 hover:bg-emerald-100"
-          >
-            <Repeat2 className="size-3.5" /> Bulk Conversion <ArrowUpRight className="size-3.5" />
-          </Link>
-        ) : (
-          <span className="text-[11px] text-ink-400" title="Starts when the costing sheet is done; closed from Bulk Conversion">
-            Closes from Bulk Conversion
-          </span>
-        )}
-        {s.canDelay && <DelayButton order={order} stage={s} today={today} />}
-        <RemarksButton order={order} stage={s} />
+        {isCosting && <CostingFilesButton order={order} stage={s} readOnly />}
+        <RemarksButton order={order} stage={s} readOnly />
       </>
     );
   }
@@ -261,6 +239,38 @@ function EditActions({ order, stage: s, today, closed }: { order: OrderView; sta
       <RemarksButton order={order} stage={s} />
       {isCosting && <CostingFilesButton order={order} stage={s} />}
     </>
+  );
+}
+
+/** Bulk conversion status on the Order Confirmation row (shown in every portal). */
+function ConversionLine({ order }: { order: OrderView }) {
+  const c = order.conversion;
+  if (order.cancelled) return null;
+  if (c.status === "not_reached")
+    return (
+      <p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-500">
+        <Lock className="size-3.5 text-ink-400" aria-hidden /> Opens when the Costing Sheet stage is done
+      </p>
+    );
+  let detail: string | null = null;
+  if (c.status === "converted") detail = [c.poNumber && `PO ${c.poNumber}`, c.poQty && `${formatNumber(c.poQty)} pcs`].filter(Boolean).join(" · ") || null;
+  else if (c.daysLeft !== null) detail = c.daysLeft >= 0 ? `${c.daysLeft}d left in the 45-day window` : `${-c.daysLeft}d past the 45-day window`;
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-600">
+      <span className="inline-flex items-center gap-1 font-medium text-ink-500">
+        <Repeat2 className="size-3.5 text-emerald-600" aria-hidden /> Bulk conversion
+      </span>
+      <ConversionBadge status={c.status} />
+      <span className="text-ink-500">
+        {CONVERSION_META[c.status].hint}
+        {detail && (
+          <>
+            {" · "}
+            <span className={cn("font-medium", c.daysLeft !== null && c.daysLeft < 0 ? "text-rose-700" : "text-ink-700")}>{detail}</span>
+          </>
+        )}
+      </span>
+    </p>
   );
 }
 

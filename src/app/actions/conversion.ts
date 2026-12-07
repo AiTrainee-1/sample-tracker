@@ -1,32 +1,34 @@
 "use server";
 
-// Bulk conversion after a sample order reaches Order Confirmation:
-// buyer response → converted (bulk PO) or rejected.
+// Bulk conversion on the Order Confirmation stage (opens once the Costing Sheet is done):
+//   Done      → converted into a bulk order
+//   Cancel    → not converted into a bulk order
+//   Pending   → decision not confirmed yet (with the latest update)
+// Any of the three can be chosen again later; each leaves a remark on the stage.
 import { Types } from "mongoose";
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
-import { requirePermission } from "@/lib/dal";
+import { requirePermission, type CurrentUser } from "@/lib/dal";
 import { CONFIRMATION_STAGE } from "@/lib/domain";
-import { dateToISO, formatDate, isoToDate } from "@/lib/format";
+import { dateToISO, formatDate, formatNumber, isoToDate } from "@/lib/format";
 import { SampleOrder } from "@/lib/models/sample-order";
 import { logActivity, touch } from "@/lib/server/core";
 import { getToday } from "@/lib/server/data";
 import { refreshOrder, type OrderDoc } from "@/lib/server/orders";
 import { fieldErrors, formValues, isObjectId, isoDate, optionalNumber, optionalText, requiredText, type FormState } from "@/lib/validations";
 
-async function loadOpen(orderId: string): Promise<OrderDoc | string> {
+/** The order, once its Order Confirmation stage is open (Costing Sheet done). */
+async function loadReached(orderId: string): Promise<OrderDoc | string> {
   if (!isObjectId(orderId)) return "Sample order not found";
   await connectDB();
   const doc = await SampleOrder.findById(orderId);
   if (!doc) return "Sample order not found";
   if (doc.cancelled) return "This sample order is cancelled.";
-  const s = doc.conversion.status;
-  if (s === "not_reached") return "This sample order has not reached Order Confirmation yet.";
-  if (s === "converted" || s === "rejected") return "A bulk decision is already recorded. Reopen it to change it.";
+  if (doc.conversion.status === "not_reached") return "Order Confirmation opens once the Costing Sheet stage is done.";
   return doc;
 }
 
-/** Decision / response date: today or earlier, not before the order reached confirmation. */
+/** Decision / update date: today or earlier, not before the order reached confirmation. */
 function checkDate(doc: OrderDoc, date: string): string | null {
   if (date > getToday()) return "The date cannot be in the future";
   const reached = doc.conversion.reachedAt ? dateToISO(doc.conversion.reachedAt) : dateToISO(doc.orderDate);
@@ -42,96 +44,78 @@ async function save(doc: OrderDoc) {
   await doc.save();
 }
 
-/** Closes (or reopens) the Order Confirmation stage alongside the decision. */
-function closeConfirmation(doc: OrderDoc, date: string, user: { id: string; name: string }, remark?: string) {
+/** Updates the Order Confirmation stage alongside the decision and leaves a remark on it. */
+function updateConfirmation(doc: OrderDoc, user: CurrentUser, remark: string, closeOn: string | null) {
   const oc = doc.stages.find((s) => s.key === CONFIRMATION_STAGE);
   if (!oc) return;
-  const at = isoToDate(date)!;
-  oc.status = "done";
-  if (!oc.actualStart) oc.actualStart = doc.conversion.reachedAt ?? at;
-  oc.actualEnd = at;
-  oc.updatedAt = new Date();
+  const now = new Date();
+  if (closeOn) {
+    const at = isoToDate(closeOn)!;
+    oc.status = "done";
+    if (!oc.actualStart) oc.actualStart = doc.conversion.reachedAt ?? at;
+    oc.actualEnd = at;
+  } else {
+    oc.status = "in_progress";
+    if (!oc.actualStart) oc.actualStart = doc.conversion.reachedAt ?? now;
+    oc.actualEnd = null;
+  }
+  oc.updatedAt = now;
   oc.updatedByName = user.name;
-  if (remark) oc.remarks.push({ text: remark, at: new Date(), by: new Types.ObjectId(user.id), byName: user.name });
+  oc.remarks.push({ text: remark, at: now, by: new Types.ObjectId(user.id), byName: user.name });
 }
 
-/* ---------------------------------------------------------------- response */
+/* -------------------------------------------------------------------- done */
 
-const responseSchema = z.object({ date: isoDate("Response date"), response: requiredText("Buyer response", 2000, 2) });
-
-export async function recordResponse(orderId: string, _prev: FormState, formData: FormData): Promise<FormState> {
-  const user = await requirePermission("manageConversion");
-  const parsed = responseSchema.safeParse({ date: formData.get("date"), response: formData.get("response") });
-  if (!parsed.success) return { errors: fieldErrors(parsed.error), values: formValues(formData) };
-  const doc = await loadOpen(orderId);
-  if (typeof doc === "string") return { message: doc };
-  const bad = checkDate(doc, parsed.data.date);
-  if (bad) return { errors: { date: [bad] }, values: formValues(formData) };
-
-  doc.conversion.status = "responded";
-  doc.conversion.respondedAt = isoToDate(parsed.data.date);
-  doc.conversion.response = parsed.data.response;
-  doc.conversion.byName = user.name;
-  await save(doc);
-  await logActivity(user, { kind: "conversion", action: "response", message: `${doc.code}: buyer responded: ${parsed.data.response}`, order: doc._id, buyer: doc.buyer });
-  touch();
-  return { ok: true, message: "Buyer response recorded" };
-}
-
-/* --------------------------------------------------------------- converted */
-
-const convertedSchema = z.object({
+const doneSchema = z.object({
   date: isoDate("Bulk order date"),
   poNumber: requiredText("Bulk PO number", 60),
   poQty: optionalNumber("PO quantity", { min: 1, max: 10_000_000, int: true }),
   remarks: optionalText(1000),
 });
 
+/** Done: the sample order was converted into a bulk order. */
 export async function markConverted(orderId: string, _prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requirePermission("manageConversion");
-  const parsed = convertedSchema.safeParse({
+  const parsed = doneSchema.safeParse({
     date: formData.get("date"),
     poNumber: formData.get("poNumber"),
     poQty: formData.get("poQty"),
     remarks: formData.get("remarks"),
   });
   if (!parsed.success) return { errors: fieldErrors(parsed.error), values: formValues(formData) };
-  const doc = await loadOpen(orderId);
+  const doc = await loadReached(orderId);
   if (typeof doc === "string") return { message: doc };
   const bad = checkDate(doc, parsed.data.date);
   if (bad) return { errors: { date: [bad] }, values: formValues(formData) };
 
+  const { date, poNumber, poQty, remarks } = parsed.data;
   const c = doc.conversion;
-  const at = isoToDate(parsed.data.date);
+  const at = isoToDate(date);
   c.status = "converted";
   c.decidedAt = at;
   if (!c.respondedAt) c.respondedAt = at;
-  c.poNumber = parsed.data.poNumber;
-  c.poQty = parsed.data.poQty ?? null;
+  c.poNumber = poNumber;
+  c.poQty = poQty ?? null;
   c.reason = "";
   c.byName = user.name;
-  closeConfirmation(doc, parsed.data.date, user, parsed.data.remarks ? `Converted (PO ${parsed.data.poNumber}): ${parsed.data.remarks}` : undefined);
+  const po = `PO ${poNumber}${poQty ? ` · ${formatNumber(poQty)} pcs` : ""}`;
+  updateConfirmation(doc, user, `Done: converted to bulk (${po})${remarks ? `. ${remarks}` : ""}`, date);
   await save(doc);
-  await logActivity(user, {
-    kind: "conversion",
-    action: "converted",
-    message: `${doc.code}: converted to bulk, PO ${parsed.data.poNumber}${parsed.data.poQty ? ` · ${parsed.data.poQty} pcs` : ""}`,
-    order: doc._id,
-    buyer: doc.buyer,
-  });
+  await logActivity(user, { kind: "conversion", action: "converted", message: `${doc.code}: bulk conversion done, ${po}`, order: doc._id, buyer: doc.buyer });
   touch();
-  return { ok: true, message: `${doc.code} converted to bulk` };
+  return { ok: true, message: `${doc.code} marked Done: converted to bulk` };
 }
 
-/* ---------------------------------------------------------------- rejected */
+/* ------------------------------------------------------------------ cancel */
 
-const rejectedSchema = z.object({ date: isoDate("Decision date"), reason: requiredText("Reason", 1000, 2) });
+const cancelSchema = z.object({ date: isoDate("Decision date"), reason: requiredText("Reason", 1000, 2) });
 
+/** Cancel: the sample order was not converted into a bulk order. */
 export async function markRejected(orderId: string, _prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requirePermission("manageConversion");
-  const parsed = rejectedSchema.safeParse({ date: formData.get("date"), reason: formData.get("reason") });
+  const parsed = cancelSchema.safeParse({ date: formData.get("date"), reason: formData.get("reason") });
   if (!parsed.success) return { errors: fieldErrors(parsed.error), values: formValues(formData) };
-  const doc = await loadOpen(orderId);
+  const doc = await loadReached(orderId);
   if (typeof doc === "string") return { message: doc };
   const bad = checkDate(doc, parsed.data.date);
   if (bad) return { errors: { date: [bad] }, values: formValues(formData) };
@@ -145,43 +129,46 @@ export async function markRejected(orderId: string, _prev: FormState, formData: 
   c.poNumber = "";
   c.poQty = null;
   c.byName = user.name;
-  closeConfirmation(doc, parsed.data.date, user);
+  updateConfirmation(doc, user, `Cancelled: not converted to bulk. ${parsed.data.reason}`, parsed.data.date);
   await save(doc);
-  await logActivity(user, { kind: "conversion", action: "rejected", message: `${doc.code}: buyer rejected: ${parsed.data.reason}`, order: doc._id, buyer: doc.buyer });
+  await logActivity(user, { kind: "conversion", action: "rejected", message: `${doc.code}: bulk conversion cancelled: ${parsed.data.reason}`, order: doc._id, buyer: doc.buyer });
   touch();
-  return { ok: true, message: `${doc.code} marked as rejected` };
+  return { ok: true, message: `${doc.code} marked Cancelled: not converted` };
 }
 
-/* ------------------------------------------------------------------ reopen */
+/* ----------------------------------------------------------------- pending */
 
-/** Undoes a converted / rejected decision (back to awaiting, or responded if a response is on file). */
-export async function reopenConversion(orderId: string): Promise<FormState> {
+const pendingSchema = z.object({ date: isoDate("Update date"), note: requiredText("Update", 2000, 2) });
+
+/** Pending: the decision is not confirmed yet. Also moves a Done / Cancelled decision back to pending. */
+export async function markPending(orderId: string, _prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requirePermission("manageConversion");
-  if (!isObjectId(orderId)) return { message: "Sample order not found" };
-  await connectDB();
-  const doc = await SampleOrder.findById(orderId);
-  if (!doc) return { message: "Sample order not found" };
-  const c = doc.conversion;
-  if (c.status !== "converted" && c.status !== "rejected") return { message: "There is no bulk decision to reopen." };
+  const parsed = pendingSchema.safeParse({ date: formData.get("date"), note: formData.get("note") });
+  if (!parsed.success) return { errors: fieldErrors(parsed.error), values: formValues(formData) };
+  const doc = await loadReached(orderId);
+  if (typeof doc === "string") return { message: doc };
+  const bad = checkDate(doc, parsed.data.date);
+  if (bad) return { errors: { date: [bad] }, values: formValues(formData) };
 
-  const was = c.status;
-  c.status = c.response ? "responded" : "awaiting";
-  if (!c.response) c.respondedAt = null;
+  const c = doc.conversion;
+  const was = c.status === "converted" ? "Done" : c.status === "rejected" ? "Cancelled" : null;
+  c.status = "responded";
+  c.respondedAt = isoToDate(parsed.data.date);
+  c.response = parsed.data.note;
   c.decidedAt = null;
   c.poNumber = "";
   c.poQty = null;
   c.reason = "";
   c.byName = user.name;
-  const oc = doc.stages.find((s) => s.key === CONFIRMATION_STAGE);
-  if (oc) {
-    oc.status = "in_progress";
-    oc.actualEnd = null;
-    oc.updatedAt = new Date();
-    oc.updatedByName = user.name;
-    oc.remarks.push({ text: `Bulk decision (${was}) reopened`, at: new Date(), by: new Types.ObjectId(user.id), byName: user.name });
-  }
+  updateConfirmation(doc, user, `Pending${was ? ` (was ${was})` : ""}: ${parsed.data.note}`, null);
   await save(doc);
-  await logActivity(user, { kind: "conversion", action: "reopen", message: `${doc.code}: reopened the bulk decision (was ${was})`, order: doc._id, buyer: doc.buyer });
+  await logActivity(user, {
+    kind: "conversion",
+    action: "pending",
+    message: `${doc.code}: bulk conversion pending${was ? ` (was ${was})` : ""}: ${parsed.data.note}`,
+    order: doc._id,
+    buyer: doc.buyer,
+  });
   touch();
-  return { ok: true, message: "Bulk decision reopened" };
+  return { ok: true, message: was ? `${doc.code} moved back to Pending` : `${doc.code} marked Pending` };
 }

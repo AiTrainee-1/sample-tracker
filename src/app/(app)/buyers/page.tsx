@@ -29,7 +29,11 @@ function BuyerRow({ buyer, orders, stats, canManage }: { buyer: BuyerView; order
     <details className="group glass-card overflow-hidden">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-5 gap-y-3 p-4 transition-colors hover:bg-brand/[0.03] [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 shrink-0 text-ink-400 transition-transform group-open:rotate-90" aria-hidden />
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl font-mono text-[11px] font-bold text-white shadow-md" style={{ background: buyerColor(buyer) }} aria-hidden>
+        <span
+          className="grid size-10 shrink-0 place-items-center rounded-xl font-mono text-[11px] font-bold text-white shadow-md"
+          style={{ background: buyerColor(buyer) }}
+          aria-hidden
+        >
           {buyer.code}
         </span>
         <div className="min-w-0 flex-1 basis-48">
@@ -47,8 +51,8 @@ function BuyerRow({ buyer, orders, stats, canManage }: { buyer: BuyerView; order
         <div className="flex items-center gap-2 sm:gap-4">
           <Stat label="Orders" value={stats.total} tone="text-ink-900" />
           <Stat label="Pending" value={stats.pending} tone="text-blue-700" />
-          <Stat label="Converted" value={stats.converted} tone="text-emerald-700" />
-          <Stat label="Rejected" value={stats.rejected} tone="text-rose-700" />
+          <Stat label="Bulk done" value={stats.converted} tone="text-emerald-700" />
+          <Stat label="Bulk cancelled" value={stats.rejected} tone="text-rose-700" />
         </div>
       </summary>
       <div className="border-t border-ink-100 bg-white/60 px-4 py-3">
@@ -56,7 +60,10 @@ function BuyerRow({ buyer, orders, stats, canManage }: { buyer: BuyerView; order
           <ul className="divide-y divide-ink-100">
             {orders.map((o) => (
               <li key={o.id}>
-                <Link href={`/sample-orders/${o.id}`} className="grid gap-2 py-2.5 hover:bg-brand/[0.03] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_9rem_8rem] sm:items-center sm:gap-4 sm:px-2">
+                <Link
+                  href={`/sample-orders/${o.id}`}
+                  className="grid gap-2 py-2.5 hover:bg-brand/[0.03] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_9rem_8rem] sm:items-center sm:gap-4 sm:px-2"
+                >
                   <span className="min-w-0">
                     <span className="font-mono text-[11px] font-bold text-brand">{o.code}</span>
                     <span className="block truncate text-sm font-semibold text-ink-900">{o.name}</span>
@@ -165,7 +172,13 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
           <EmptyState
             icon={<Building2 />}
             title={buyers.length ? "No buyers match" : "No buyers yet"}
-            description={buyers.length ? "Try another search or filter." : canManage ? "Add your first buyer to start raising sample orders." : "Buyers appear here once merchandisers add them."}
+            description={
+              buyers.length
+                ? "Try another search or filter."
+                : canManage
+                  ? "Add your first buyer to start raising sample orders."
+                  : "Buyers appear here once merchandisers add them."
+            }
             action={
               canManage &&
               !buyers.length && (

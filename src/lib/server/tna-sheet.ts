@@ -18,7 +18,7 @@ function inScope(o: OrderView, scope: TnaScope): boolean {
     case "late":
       return isLate(o);
     case "conversion":
-      return o.state === "awaiting" || o.state === "responded";
+      return o.state === "pending";
     case "decided":
       return o.state === "converted" || o.state === "rejected";
     default:

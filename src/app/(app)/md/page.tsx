@@ -15,7 +15,7 @@ import { getNow, getToday } from "@/lib/server/data";
 export const metadata: Metadata = { title: "Overview" };
 
 const IN_PROGRESS = "#257de0";
-const RESPONDED = "#6a4ce2";
+const DECIDED = "#6a4ce2";
 
 export default async function OverviewPage() {
   const user = await requirePermission("monitor");
@@ -24,7 +24,6 @@ export default async function OverviewPage() {
   const ov = await getOverview(today, now);
   const t = ov.totals;
   const firstName = user.isSystemAdmin ? "Admin" : (user.name.split(/\s+/)[0] ?? user.name);
-  const waiting = t.awaiting + t.responded;
 
   const hero = (
     <MdHero
@@ -34,8 +33,8 @@ export default async function OverviewPage() {
       chips={[
         { label: t.overdueStages === 1 ? "stage overdue" : "stages overdue", value: t.overdueStages, tone: "rose", href: "/monitor?view=overdue" },
         { label: "due this week", value: t.dueThisWeek, tone: "amber", href: "/md/tna" },
-        { label: "awaiting buyer", value: waiting, tone: "violet", href: "/conversion" },
-        { label: "converted to bulk", value: t.converted, tone: "emerald", href: "/conversion" },
+        { label: "bulk pending", value: t.pending, tone: "violet", href: "/conversion" },
+        { label: "bulk done", value: t.converted, tone: "emerald", href: "/conversion?tab=done" },
       ]}
     />
   );
@@ -61,10 +60,9 @@ export default async function OverviewPage() {
 
   const legendState = [
     { label: "In development", color: IN_PROGRESS },
-    { label: "Awaiting response", color: STATUS.warning },
-    { label: "Response received", color: RESPONDED },
-    { label: "Converted", color: STATUS.good },
-    { label: "Rejected", color: STATUS.critical },
+    { label: "Bulk pending", color: STATUS.warning },
+    { label: "Bulk done", color: STATUS.good },
+    { label: "Bulk cancelled", color: STATUS.critical },
   ];
   const rowsHeight = (n: number) => Math.max(160, n * 36 + 44);
 
@@ -77,14 +75,7 @@ export default async function OverviewPage() {
           <StatTile label="Open sample orders" value={t.open} hint={`${t.development} in development`} icon="Shirt" tone="blue" href="/md/tna" />
         </StaggerItem>
         <StaggerItem>
-          <StatTile
-            label="Running late"
-            value={t.runningLate}
-            hint={`${t.onTrack} on track`}
-            icon="Clock"
-            tone={t.runningLate ? "rose" : "emerald"}
-            href="/md/tna?scope=late"
-          />
+          <StatTile label="Running late" value={t.runningLate} hint={`${t.onTrack} on track`} icon="Clock" tone={t.runningLate ? "rose" : "emerald"} href="/md/tna?scope=late" />
         </StaggerItem>
         <StaggerItem>
           <StatTile label="Overdue stages" value={t.overdueStages} hint="past their planned end" icon="CircleX" tone={t.overdueStages ? "rose" : "emerald"} href="/monitor" />
@@ -94,11 +85,11 @@ export default async function OverviewPage() {
         </StaggerItem>
         <StaggerItem>
           <StatTile
-            label="Awaiting buyer response"
-            value={waiting}
-            hint={t.windowOverdue ? `${t.windowOverdue} past the 45-day window` : `${t.responded} replied, decision pending`}
-            icon="Inbox"
-            tone={t.windowOverdue ? "rose" : "violet"}
+            label="Bulk pending"
+            value={t.pending}
+            hint={t.windowOverdue ? `${t.windowOverdue} past the 45-day window` : "at Order Confirmation"}
+            icon="Hourglass"
+            tone={t.windowOverdue ? "rose" : "amber"}
             href="/conversion"
           />
         </StaggerItem>
@@ -106,7 +97,7 @@ export default async function OverviewPage() {
           <StatTile
             label="Conversion rate"
             value={t.conversionRate === null ? "—" : formatPercent(t.conversionRate)}
-            hint={`${t.converted} converted · ${t.rejected} rejected`}
+            hint={`${t.converted} done · ${t.rejected} cancelled`}
             icon="TrendingUp"
             tone="emerald"
             href="/conversion"
@@ -125,10 +116,9 @@ export default async function OverviewPage() {
               columns={[
                 { key: "buyer", label: "Buyer" },
                 { key: "development", label: "Development", align: "right" },
-                { key: "awaiting", label: "Awaiting", align: "right" },
-                { key: "responded", label: "Responded", align: "right" },
-                { key: "converted", label: "Converted", align: "right" },
-                { key: "rejected", label: "Rejected", align: "right" },
+                { key: "pending", label: "Bulk pending", align: "right" },
+                { key: "converted", label: "Bulk done", align: "right" },
+                { key: "rejected", label: "Bulk cancelled", align: "right" },
                 { key: "total", label: "Total", align: "right" },
               ]}
               rows={ov.byBuyer}
@@ -143,10 +133,9 @@ export default async function OverviewPage() {
             height={rowsHeight(ov.byBuyer.length)}
             series={[
               { key: "development", label: "In development", color: IN_PROGRESS },
-              { key: "awaiting", label: "Awaiting response", color: STATUS.warning },
-              { key: "responded", label: "Response received", color: RESPONDED },
-              { key: "converted", label: "Converted", color: STATUS.good },
-              { key: "rejected", label: "Rejected", color: STATUS.critical },
+              { key: "pending", label: "Bulk pending", color: STATUS.warning },
+              { key: "converted", label: "Bulk done", color: STATUS.good },
+              { key: "rejected", label: "Bulk cancelled", color: STATUS.critical },
             ]}
           />
         </ChartFrame>
@@ -157,9 +146,15 @@ export default async function OverviewPage() {
           <Funnel
             steps={[
               { label: "Sample orders", value: ov.funnel.created, color: IN_PROGRESS },
-              { label: "Reached order confirmation", hint: "sampling done", value: ov.funnel.reachedOc, color: "#5294e6", share: ov.funnel.created ? ov.funnel.reachedOc / ov.funnel.created : null },
-              { label: "Buyer responded", value: ov.funnel.responded, color: RESPONDED, share: ov.funnel.reachedOc ? ov.funnel.responded / ov.funnel.reachedOc : null },
-              { label: "Converted to bulk", value: ov.funnel.converted, color: STATUS.good, share: ov.funnel.responded ? ov.funnel.converted / ov.funnel.responded : null },
+              {
+                label: "Reached order confirmation",
+                hint: "sampling done",
+                value: ov.funnel.reachedOc,
+                color: "#5294e6",
+                share: ov.funnel.created ? ov.funnel.reachedOc / ov.funnel.created : null,
+              },
+              { label: "Decided (Done or Cancelled)", value: ov.funnel.decided, color: DECIDED, share: ov.funnel.reachedOc ? ov.funnel.decided / ov.funnel.reachedOc : null },
+              { label: "Done: converted to bulk", value: ov.funnel.converted, color: STATUS.good, share: ov.funnel.decided ? ov.funnel.converted / ov.funnel.decided : null },
             ]}
           />
           <p className="mt-4 text-[11px] text-ink-400">Percentages are of the step above.</p>

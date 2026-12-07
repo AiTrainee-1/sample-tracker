@@ -9,7 +9,7 @@ export function buyerStats(orders: OrderView[]): BuyerStats {
   const rejected = count((o) => o.state === "rejected");
   return {
     total: orders.length,
-    pending: count((o) => o.state === "development" || o.state === "awaiting" || o.state === "responded"),
+    pending: count((o) => o.state === "development" || o.state === "pending"),
     converted,
     rejected,
     cancelled: count((o) => o.state === "cancelled"),

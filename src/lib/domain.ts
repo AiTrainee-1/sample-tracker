@@ -7,18 +7,7 @@ export const SESSION_COOKIE = "ukt_sample_session";
 export const PAGE_SIZE = 25;
 
 /** Tone names map to Tailwind colour families in components/ui/tone.ts. */
-export type Tone =
-  | "blue"
-  | "sky"
-  | "indigo"
-  | "violet"
-  | "pink"
-  | "rose"
-  | "orange"
-  | "amber"
-  | "emerald"
-  | "teal"
-  | "slate";
+export type Tone = "blue" | "sky" | "indigo" | "violet" | "pink" | "rose" | "orange" | "amber" | "emerald" | "teal" | "slate";
 
 export const CURRENCIES = ["USD", "EUR", "GBP", "INR"] as const;
 export type Currency = (typeof CURRENCIES)[number];
@@ -142,23 +131,29 @@ export const STAGE_HEALTH_META: Record<StageHealth, { label: string; tone: Tone;
 export const CONVERSION_STATUSES = ["not_reached", "awaiting", "responded", "converted", "rejected"] as const;
 export type ConversionStatus = (typeof CONVERSION_STATUSES)[number];
 
+/**
+ * Order Confirmation (bulk conversion) as the merchandiser marks it: Pending, Done or Cancelled.
+ * "awaiting" (nothing recorded yet) and "responded" (an update is on file) both read as Pending.
+ */
 export const CONVERSION_META: Record<ConversionStatus, { label: string; short: string; tone: Tone; hint: string }> = {
-  not_reached: { label: "In development", short: "Development", tone: "slate", hint: "Sample stages still running" },
-  awaiting: { label: "Awaiting buyer response", short: "Awaiting", tone: "sky", hint: "Reached order confirmation, no response yet" },
-  responded: { label: "Response received", short: "Responded", tone: "violet", hint: "Buyer replied, decision pending" },
-  converted: { label: "Converted to bulk", short: "Converted", tone: "emerald", hint: "Bulk order confirmed" },
-  rejected: { label: "Rejected", short: "Rejected", tone: "rose", hint: "Buyer did not place a bulk order" },
+  not_reached: { label: "In development", short: "Development", tone: "slate", hint: "Opens when the Costing Sheet is done" },
+  awaiting: { label: "Pending", short: "Pending", tone: "amber", hint: "Bulk decision not confirmed yet" },
+  responded: { label: "Pending", short: "Pending", tone: "amber", hint: "Bulk decision not confirmed yet" },
+  converted: { label: "Done", short: "Done", tone: "emerald", hint: "Converted into a bulk order" },
+  rejected: { label: "Cancelled", short: "Cancelled", tone: "rose", hint: "Not converted into a bulk order" },
 };
 
+/** Pending = reached Order Confirmation, no Done / Cancel yet. */
+export const isConversionPending = (s: ConversionStatus) => s === "awaiting" || s === "responded";
+
 /** Overall state of a sample order, for lists and filters. */
-export const ORDER_STATES = ["development", "awaiting", "responded", "converted", "rejected", "cancelled"] as const;
+export const ORDER_STATES = ["development", "pending", "converted", "rejected", "cancelled"] as const;
 export type OrderState = (typeof ORDER_STATES)[number];
 export const ORDER_STATE_META: Record<OrderState, { label: string; tone: Tone }> = {
   development: { label: "In development", tone: "blue" },
-  awaiting: { label: "Awaiting response", tone: "sky" },
-  responded: { label: "Response received", tone: "violet" },
-  converted: { label: "Converted", tone: "emerald" },
-  rejected: { label: "Rejected", tone: "rose" },
+  pending: { label: "Bulk pending", tone: "amber" },
+  converted: { label: "Bulk done", tone: "emerald" },
+  rejected: { label: "Bulk cancelled", tone: "rose" },
   cancelled: { label: "Cancelled", tone: "slate" },
 };
 

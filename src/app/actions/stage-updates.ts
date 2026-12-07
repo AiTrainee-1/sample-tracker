@@ -101,7 +101,7 @@ export async function markStageDone(orderId: string, stageKey: string, _prev: Fo
   if ("error" in loaded) return { message: loaded.error };
   const { doc, stage } = loaded;
   if (isClosed(doc)) return { message: "This sample order is closed, so its stages cannot change." };
-  if (stage.key === CONFIRMATION_STAGE) return { message: "Order Confirmation is closed from Bulk Conversion (converted or rejected)." };
+  if (stage.key === CONFIRMATION_STAGE) return { message: "Mark Order Confirmation as Done, Cancel or Pending instead." };
   if (!isLeaf(doc.stages, stage)) return { message: `${stage.name} finishes on its own when its sub-stages are done.` };
   if (stage.status === "done") return { message: `${stage.name} is already done.` };
 
@@ -242,17 +242,18 @@ export async function reopenStage(orderId: string, stageKey: string): Promise<Fo
   const loaded = await load(orderId, stageKey);
   if ("error" in loaded) return { message: loaded.error };
   const { doc, stage } = loaded;
-  if (isClosed(doc)) return { message: "This sample order is closed. Reopen it (or its bulk decision) first." };
-  if (stage.key === CONFIRMATION_STAGE) return { message: "Order Confirmation is reopened from Bulk Conversion." };
+  if (isClosed(doc)) return { message: "This sample order is closed. Set Order Confirmation back to Pending first." };
+  if (stage.key === CONFIRMATION_STAGE) return { message: "Mark Order Confirmation as Done, Cancel or Pending instead." };
   if (!isLeaf(doc.stages, stage)) return { message: `Reopen the ${stage.name} sub-stage instead.` };
   if (stage.status !== "done") return { message: `${stage.name} is not done.` };
 
   // If the order already reached Order Confirmation because of this stage, step it back.
   const c = doc.conversion;
-  if (c.status === "responded") return { message: "The buyer has already responded. Reopen the bulk decision first, or add a remark instead." };
+  if (c.status === "responded") return { message: "Order Confirmation already has a Pending update. Add a remark instead." };
   if (c.status === "awaiting") {
     const oc = doc.stages.find((s) => s.key === CONFIRMATION_STAGE);
-    const feedsOc = !oc || !oc.after.length || oc.after.includes(stage.key) || oc.after.includes(stage.parent ?? "");
+    const isCosting = stage.role === "costing" || stage.key === COSTING_STAGE;
+    const feedsOc = isCosting || !oc || !oc.after.length || oc.after.includes(stage.key) || oc.after.includes(stage.parent ?? "");
     if (feedsOc) {
       c.status = "not_reached";
       c.reachedAt = null;
@@ -314,7 +315,14 @@ export async function removeStageFile(orderId: string, stageKey: string, fileId:
   stamp(stage, user, now);
   await save(doc, now);
   await deleteFiles([fileId]);
-  await logActivity(user, { kind: "stage", action: "files", message: `${doc.code}: removed ${file.name} from ${stage.name}`, order: doc._id, stageKey: stage.key, buyer: doc.buyer });
+  await logActivity(user, {
+    kind: "stage",
+    action: "files",
+    message: `${doc.code}: removed ${file.name} from ${stage.name}`,
+    order: doc._id,
+    stageKey: stage.key,
+    buyer: doc.buyer,
+  });
   touch();
   return { ok: true, message: `${file.name} removed` };
 }

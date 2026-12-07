@@ -25,9 +25,9 @@ export type OverviewTotals = {
   overdueStages: number;
   /** Open stages planned to finish in the next 7 days (today included). */
   dueThisWeek: number;
-  awaiting: number;
-  responded: number;
-  /** Waiting on the buyer past the 45-day order confirmation window. */
+  /** At Order Confirmation, bulk decision not confirmed yet. */
+  pending: number;
+  /** Pending past the 45-day order confirmation window. */
   windowOverdue: number;
   converted: number;
   rejected: number;
@@ -37,7 +37,7 @@ export type OverviewTotals = {
   stale: number;
 };
 
-export type OverviewBuyerRow = { buyer: string; color: string; development: number; awaiting: number; responded: number; converted: number; rejected: number; total: number };
+export type OverviewBuyerRow = { buyer: string; color: string; development: number; pending: number; converted: number; rejected: number; total: number };
 export type OverviewStageRow = { stage: string; onTrack: number; overdue: number };
 export type OverviewDelayRow = { stage: string; days: number; count: number; topReason: string };
 export type OverviewWorkloadRow = { name: string; open: number; overdue: number; late: number };
@@ -58,7 +58,7 @@ export type OverviewDelayEvent = { orderId: string; code: string; buyerName: str
 export type Overview = {
   today: string;
   totals: OverviewTotals;
-  funnel: { created: number; reachedOc: number; responded: number; converted: number };
+  funnel: { created: number; reachedOc: number; decided: number; converted: number };
   byBuyer: OverviewBuyerRow[];
   whereNow: OverviewStageRow[];
   delaysByStage: OverviewDelayRow[];
@@ -104,9 +104,8 @@ export async function getOverview(today: string, now: number): Promise<Overview>
     onTrack: development - runningLate,
     overdueStages,
     dueThisWeek,
-    awaiting: count("awaiting"),
-    responded: count("responded"),
-    windowOverdue: orders.filter((o) => (o.state === "awaiting" || o.state === "responded") && (o.conversion.daysLeft ?? 0) < 0).length,
+    pending: count("pending"),
+    windowOverdue: orders.filter((o) => o.state === "pending" && (o.conversion.daysLeft ?? 0) < 0).length,
     converted,
     rejected,
     conversionRate: converted + rejected ? converted / (converted + rejected) : null,
@@ -116,7 +115,7 @@ export async function getOverview(today: string, now: number): Promise<Overview>
   const funnel = {
     created: orders.length,
     reachedOc: orders.filter((o) => o.conversion.status !== "not_reached").length,
-    responded: orders.filter((o) => o.conversion.status === "responded" || o.conversion.status === "converted" || o.conversion.status === "rejected").length,
+    decided: converted + rejected,
     converted,
   };
 
@@ -124,11 +123,7 @@ export async function getOverview(today: string, now: number): Promise<Overview>
   const buyers = new Map<string, OverviewBuyerRow>();
   for (const o of orders) {
     let row = buyers.get(o.buyer.id);
-    if (!row)
-      buyers.set(
-        o.buyer.id,
-        (row = { buyer: o.buyer.name, color: seriesColor(o.buyer.colorIndex), development: 0, awaiting: 0, responded: 0, converted: 0, rejected: 0, total: 0 }),
-      );
+    if (!row) buyers.set(o.buyer.id, (row = { buyer: o.buyer.name, color: seriesColor(o.buyer.colorIndex), development: 0, pending: 0, converted: 0, rejected: 0, total: 0 }));
     if (o.state !== "cancelled") row[o.state]++;
     row.total++;
   }
@@ -156,8 +151,8 @@ export async function getOverview(today: string, now: number): Promise<Overview>
       if (!cur) continue;
       const custom = !STAGE_DEF[cur.key];
       bump(custom ? "custom" : cur.key, custom ? "Custom stages" : cur.name, cur.idx, o.overdueCount > 0);
-    } else if (o.state === "awaiting" || o.state === "responded") {
-      bump("buyer", "Awaiting buyer (order confirmation)", 1000, (o.conversion.daysLeft ?? 0) < 0);
+    } else if (o.state === "pending") {
+      bump("buyer", "Bulk pending (Order Confirmation)", 1000, (o.conversion.daysLeft ?? 0) < 0);
     }
   }
   const whereNow = [...where.values()].sort((a, b) => a.idx - b.idx).map(({ stage, onTrack, overdue }) => ({ stage, onTrack, overdue }));
@@ -175,7 +170,17 @@ export async function getOverview(today: string, now: number): Promise<Overview>
         row.count++;
         const reason = d.reason.trim();
         row.reasons.set(reason, (row.reasons.get(reason) ?? 0) + 1);
-        events.push({ orderId: o.id, code: o.code, buyerName: o.buyer.name, buyerColor: seriesColor(o.buyer.colorIndex), stage: s.name, days: d.days, reason, byName: d.byName, at: d.at });
+        events.push({
+          orderId: o.id,
+          code: o.code,
+          buyerName: o.buyer.name,
+          buyerColor: seriesColor(o.buyer.colorIndex),
+          stage: s.name,
+          days: d.days,
+          reason,
+          byName: d.byName,
+          at: d.at,
+        });
       }
   const delaysByStage = [...delays.values()]
     .sort((a, b) => b.days - a.days || b.count - a.count)

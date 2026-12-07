@@ -6,7 +6,7 @@ import type { ConversionStatus, OrderState, StageHealth, StageStatus, Tone } fro
 export const TNA_SCOPES = [
   { value: "development", label: "In development" },
   { value: "late", label: "Delayed / overdue" },
-  { value: "conversion", label: "Awaiting conversion" },
+  { value: "conversion", label: "Bulk pending" },
   { value: "decided", label: "Completed / decided" },
   { value: "all", label: "All orders" },
 ] as const;

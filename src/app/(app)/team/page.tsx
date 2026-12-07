@@ -28,7 +28,7 @@ function workloadFor(orders: OrderView[], now: number): Map<string, Workload> {
     else if (o.state !== "cancelled") {
       w.open++;
       w.overdue += o.overdueCount;
-      if (o.state === "awaiting" || o.state === "responded") w.awaiting++;
+      if (o.state === "pending") w.awaiting++;
       if (now - Date.parse(o.lastActivityAt) >= STALE_ORDER_DAYS * 86_400_000) w.stale++;
     }
     out.set(o.merchandiser.id, w);
@@ -41,7 +41,9 @@ export default async function TeamPage() {
   const now = getNow();
   const [users, orders] = await Promise.all([listUsers(), loadOrders()]);
   const work = workloadFor(orders, now);
-  const people = users.filter((u) => !u.isSystemAdmin).sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  const people = users
+    .filter((u) => !u.isSystemAdmin)
+    .sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   const count = (role: Role) => users.filter((u) => u.role === role).length;
   const active = users.filter((u) => u.active).length;
 
@@ -140,12 +142,15 @@ function UserCard({ user: u, work, now }: { user: UserView; work: Workload | nul
                 <Stat label="Open orders" value={work.open} />
                 <Stat label="Overdue stages" value={work.overdue} alert={work.overdue > 0} />
                 <Stat label="Delays recorded" value={work.delays} />
-                <Stat label="Awaiting buyer" value={work.awaiting} />
-                <Stat label="Converted" value={work.converted} good={work.converted > 0} />
-                <Stat label="Rejected" value={work.rejected} />
+                <Stat label="Bulk pending" value={work.awaiting} />
+                <Stat label="Bulk done" value={work.converted} good={work.converted > 0} />
+                <Stat label="Bulk cancelled" value={work.rejected} />
               </dl>
               {work.stale > 0 && (
-                <Link href={`/monitor?merch=${u.id}`} className="mt-3 block rounded-xl bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100">
+                <Link
+                  href={`/monitor?merch=${u.id}`}
+                  className="mt-3 block rounded-xl bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                >
                   {work.stale} open order{work.stale === 1 ? "" : "s"} without an update for {STALE_ORDER_DAYS}+ days →
                 </Link>
               )}
@@ -161,7 +166,12 @@ function UserCard({ user: u, work, now }: { user: UserView; work: Workload | nul
 
 function Stat({ label, value, alert, good }: { label: string; value: number; alert?: boolean; good?: boolean }) {
   return (
-    <div className={cn("flex flex-col-reverse rounded-xl px-2 py-2 ring-1", alert ? "bg-rose-50 ring-rose-100" : good ? "bg-emerald-50 ring-emerald-100" : "bg-ink-50/70 ring-ink-100")}>
+    <div
+      className={cn(
+        "flex flex-col-reverse rounded-xl px-2 py-2 ring-1",
+        alert ? "bg-rose-50 ring-rose-100" : good ? "bg-emerald-50 ring-emerald-100" : "bg-ink-50/70 ring-ink-100",
+      )}
+    >
       <dt className="mt-1 text-[10.5px] leading-tight text-ink-500">{label}</dt>
       <dd className={cn("font-mono text-lg leading-none font-bold tabular-nums", alert ? "text-rose-700" : good ? "text-emerald-700" : "text-ink-900")}>{value}</dd>
     </div>

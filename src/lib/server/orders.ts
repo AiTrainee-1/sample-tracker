@@ -1,7 +1,7 @@
 import "server-only";
 import type { HydratedDocument, QueryFilter } from "mongoose";
 import { connectDB } from "@/lib/db";
-import { CONFIRMATION_STAGE, type OrderState } from "@/lib/domain";
+import { CONFIRMATION_STAGE, COSTING_STAGE, isConversionPending, type OrderState } from "@/lib/domain";
 import { addDaysISO, dateToISO, diffDays, isoToDate } from "@/lib/format";
 import { nextSequence } from "@/lib/models/counter";
 import { EmailLog } from "@/lib/models/email-log";
@@ -63,15 +63,18 @@ export function refreshOrder<T extends { orderDate: Date; stages: StageLike[]; c
     s.baselineEnd = isoToDate(p.baselineEnd)!;
   }
 
-  // 3. Reaching Order Confirmation starts the buyer-response window.
+  // 3. Reaching Order Confirmation starts the buyer-response window. It never opens
+  //    before the Costing Sheet is done, whatever the stage is timed from.
   const c = order.conversion;
   if (!order.cancelled && c.status === "not_reached") {
     const oc = stages.find((s) => s.key === CONFIRMATION_STAGE);
     const others = leafs.filter((s) => s.key !== CONFIRMATION_STAGE);
+    const costing = stages.find((s) => s.role === "costing" || s.key === COSTING_STAGE);
+    const costingDone = !costing || costing.status === "done";
     let reachedAt: Date | null = null;
     if (oc) {
       const deps = stages.filter((s) => oc.after.includes(s.key));
-      const ready = deps.length ? deps.every((d) => d.status === "done") : others.length > 0 && others.every((s) => s.status === "done");
+      const ready = costingDone && (deps.length ? deps.every((d) => d.status === "done") : others.length > 0 && others.every((s) => s.status === "done"));
       if (oc.status !== "pending") reachedAt = oc.actualStart ?? new Date();
       else if (ready) {
         const ends = (deps.length ? deps : others).map((d) => +(d.actualEnd ?? 0));
@@ -196,12 +199,14 @@ export function toOrderView(o: ISampleOrder, ctx: Ctx): OrderView {
     ? "cancelled"
     : conversion.status === "not_reached"
       ? "development"
-      : (conversion.status as OrderState);
+      : isConversionPending(conversion.status)
+        ? "pending"
+        : conversion.status;
 
   let location: string;
   if (o.cancelled) location = "Cancelled";
-  else if (conversion.status === "converted") location = "Converted to bulk";
-  else if (conversion.status === "rejected") location = "Rejected by buyer";
+  else if (conversion.status === "converted") location = "Bulk done: converted to bulk";
+  else if (conversion.status === "rejected") location = "Bulk cancelled: not converted";
   else if (running.length) location = running.map((s) => s.name).join(" + ");
   else if (open.length) location = `Next: ${open[0]!.name}`;
   else location = "All stages done";
@@ -261,7 +266,16 @@ async function loadQueries(orderIds?: string[]): Promise<Map<string, QueryView[]
   for (const d of docs) {
     const k = `${d.order}:${d.stageKey ?? ""}`;
     const list = out.get(k) ?? [];
-    list.push({ id: String(d._id), subject: d.subject, body: d.body ?? "", byName: d.byName ?? "", toName: d.toName ?? "", at: stamp(d.createdAt)!, status: d.status, error: d.error ?? "" });
+    list.push({
+      id: String(d._id),
+      subject: d.subject,
+      body: d.body ?? "",
+      byName: d.byName ?? "",
+      toName: d.toName ?? "",
+      at: stamp(d.createdAt)!,
+      status: d.status,
+      error: d.error ?? "",
+    });
     out.set(k, list);
   }
   return out;

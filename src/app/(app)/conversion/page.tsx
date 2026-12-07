@@ -11,7 +11,7 @@ import { DelayButton } from "@/components/orders/stage-board-dialogs";
 import { FilterBar, FilterSelect, FilterTabs, SearchInput } from "@/components/ui/filters";
 import { Card, CardHeader, EmptyState, PageHeader, ProgressBar, StatTile, Table, Td, Th, trHover } from "@/components/ui/primitives";
 import { requirePermission } from "@/lib/dal";
-import type { ConversionStatus } from "@/lib/domain";
+import { isConversionPending, type ConversionStatus } from "@/lib/domain";
 import { cn, diffDays, formatDate, formatDateShort, formatNumber, formatPercent } from "@/lib/format";
 import { can } from "@/lib/roles";
 import { getToday } from "@/lib/server/data";
@@ -23,19 +23,24 @@ export const metadata: Metadata = { title: "Bulk Conversion" };
 
 type Search = Record<string, string | string[] | undefined>;
 
-const TABS = ["awaiting", "responded", "converted", "rejected", "all"] as const;
+/** Order Confirmation outcome as the merchandiser marks it. */
+const TABS = ["pending", "done", "cancelled", "all"] as const;
 type Tab = (typeof TABS)[number];
 const isTab = (v: string | undefined): v is Tab => !!v && (TABS as readonly string[]).includes(v);
+const IN_TAB: Record<Exclude<Tab, "all">, (s: ConversionStatus) => boolean> = {
+  pending: isConversionPending,
+  done: (s) => s === "converted",
+  cancelled: (s) => s === "rejected",
+};
 
 /** Series colours for the buyer chart (always shown with the legend and labels). */
 const SERIES: Series[] = [
-  { key: "awaiting", label: "Awaiting response", color: STATUS.neutral },
-  { key: "responded", label: "Response received", color: "#257de0" },
-  { key: "converted", label: "Converted", color: STATUS.good },
-  { key: "rejected", label: "Rejected", color: STATUS.critical },
+  { key: "pending", label: "Pending", color: STATUS.warning },
+  { key: "done", label: "Done (converted)", color: STATUS.good },
+  { key: "cancelled", label: "Cancelled (not converted)", color: STATUS.critical },
 ];
 
-const STATUS_RANK: Record<ConversionStatus, number> = { awaiting: 0, responded: 1, converted: 2, rejected: 3, not_reached: 4 };
+const STATUS_RANK: Record<ConversionStatus, number> = { awaiting: 0, responded: 0, converted: 2, rejected: 3, not_reached: 4 };
 const decided = (o: OrderView) => o.conversion.status === "converted" || o.conversion.status === "rejected";
 
 /** Open responses: closest to (or furthest past) the window end first. Decided: latest first. */
@@ -56,7 +61,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
   const canManage = can(user.role, "manageConversion");
 
   const rawTab = firstParam(sp.tab);
-  const tab: Tab = isTab(rawTab) ? rawTab : "awaiting";
+  const tab: Tab = isTab(rawTab) ? rawTab : "pending";
   const q = (firstParam(sp.q) ?? "").trim().toLowerCase();
   const buyerId = firstParam(sp.buyer) ?? "";
   const selectedId = firstParam(sp.o);
@@ -64,34 +69,34 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
   const orders = await loadOrders({ cancelled: false });
   const count = (s: ConversionStatus) => orders.filter((o) => o.conversion.status === s).length;
   const development = count("not_reached");
-  const awaiting = count("awaiting");
-  const responded = count("responded");
+  const pending = count("awaiting") + count("responded");
   const converted = count("converted");
   const rejected = count("rejected");
   const reached = orders.filter((o) => o.conversion.status !== "not_reached");
-  const answered = responded + converted + rejected;
   const decidedCount = converted + rejected;
-  const overdueWindow = orders.filter((o) => o.conversion.status === "awaiting" && (o.conversion.daysLeft ?? 0) < 0).length;
+  const overdueWindow = orders.filter((o) => isConversionPending(o.conversion.status) && (o.conversion.daysLeft ?? 0) < 0).length;
   const poQty = orders.reduce((sum, o) => sum + (o.conversion.status === "converted" ? (o.conversion.poQty ?? 0) : 0), 0);
 
   // Buyer-wise split of the orders that reached Order Confirmation.
-  const byBuyer = new Map<string, { buyer: string; awaiting: number; responded: number; converted: number; rejected: number; total: number }>();
+  const byBuyer = new Map<string, { buyer: string; pending: number; done: number; cancelled: number; total: number }>();
   for (const o of reached) {
-    const row = byBuyer.get(o.buyer.id) ?? { buyer: o.buyer.name, awaiting: 0, responded: 0, converted: 0, rejected: 0, total: 0 };
-    const s = o.conversion.status as Exclude<ConversionStatus, "not_reached">;
-    row[s] += 1;
+    const row = byBuyer.get(o.buyer.id) ?? { buyer: o.buyer.name, pending: 0, done: 0, cancelled: 0, total: 0 };
+    const s = o.conversion.status;
+    if (s === "converted") row.done += 1;
+    else if (s === "rejected") row.cancelled += 1;
+    else row.pending += 1;
     row.total += 1;
     byBuyer.set(o.buyer.id, row);
   }
   const buyerRows = [...byBuyer.values()].sort((a, b) => b.total - a.total || a.buyer.localeCompare(b.buyer));
   const chartRows = buyerRows.slice(0, 10);
-  const tableRows = buyerRows.map((r) => ({ ...r, rate: r.converted + r.rejected ? r.converted / (r.converted + r.rejected) : null }));
+  const tableRows = buyerRows.map((r) => ({ ...r, rate: r.done + r.cancelled ? r.done / (r.done + r.cancelled) : null }));
 
   // Table rows.
   const matches = (o: OrderView) =>
     (!buyerId || o.buyer.id === buyerId) &&
     (!q || [o.code, o.name, o.ioNumber, o.style, o.buyer.name, o.buyer.code, o.merchandiser?.name ?? "", o.conversion.poNumber].some((v) => v.toLowerCase().includes(q)));
-  const inTab = tab === "all" ? reached : reached.filter((o) => o.conversion.status === tab);
+  const inTab = tab === "all" ? reached : reached.filter((o) => IN_TAB[tab](o.conversion.status));
   const shown = inTab.filter(matches).sort(byUrgency);
 
   let selected: OrderView | null = null;
@@ -113,39 +118,39 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
       <PageHeader
         eyebrow={canManage ? "Merchandiser Portal" : "Monitoring"}
         title="Bulk Conversion"
-        subtitle="Sample orders that reached Order Confirmation: the 45-day buyer-response window, responses and bulk decisions."
+        subtitle="Order Confirmation opens when the Costing Sheet is done. Each sample order is then Pending, Done (converted to bulk) or Cancelled (not converted)."
         icon="Repeat2"
         tone="emerald"
       />
 
       {/* KPIs */}
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <StatTile label="In development" value={formatNumber(development)} hint="Not at order confirmation yet" icon="CircleDashed" tone="slate" />
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <StatTile label="In development" value={formatNumber(development)} hint="Costing Sheet not done yet" icon="CircleDashed" tone="slate" />
         <StatTile
-          label="Awaiting response"
-          value={formatNumber(awaiting)}
-          hint={overdueWindow ? `${overdueWindow} past the 45-day window` : "Within the 45-day window"}
-          icon="Clock"
-          tone="sky"
+          label="Pending"
+          value={formatNumber(pending)}
+          hint={overdueWindow ? `${overdueWindow} past the 45-day window` : "Bulk decision not confirmed"}
+          icon="Hourglass"
+          tone={overdueWindow ? "rose" : "amber"}
           href="/conversion"
         />
-        <StatTile label="Response received" value={formatNumber(responded)} hint="Decision pending" icon="Inbox" tone="violet" href="/conversion?tab=responded" />
         <StatTile
-          label="Converted"
+          label="Done"
           value={formatNumber(converted)}
-          hint={poQty ? `${formatNumber(poQty)} pcs on bulk POs` : "Bulk orders placed"}
+          hint={poQty ? `Converted · ${formatNumber(poQty)} pcs on bulk POs` : "Converted to bulk orders"}
           icon="BadgeCheck"
           tone="emerald"
-          href="/conversion?tab=converted"
+          href="/conversion?tab=done"
         />
-        <StatTile label="Rejected" value={formatNumber(rejected)} hint="No bulk order" icon="CircleX" tone="rose" href="/conversion?tab=rejected" />
+        <StatTile label="Cancelled" value={formatNumber(rejected)} hint="Not converted to bulk" icon="CircleX" tone="rose" href="/conversion?tab=cancelled" />
         <StatTile
           label="Conversion rate"
           value={decidedCount ? formatPercent(converted / decidedCount) : "—"}
-          hint={decidedCount ? `${converted} of ${decidedCount} decided` : "No decisions yet"}
+          hint={decidedCount ? `${converted} done of ${decidedCount} decided` : "Nothing decided yet"}
           icon="TrendingUp"
           tone="teal"
           href="/conversion?tab=all"
+          className="max-sm:col-span-2"
         />
       </div>
 
@@ -163,8 +168,14 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                   color: SEQUENTIAL[3],
                   share: orders.length ? reached.length / orders.length : null,
                 },
-                { label: "Buyer responded", hint: "of reached", value: answered, color: SEQUENTIAL[4], share: reached.length ? answered / reached.length : null },
-                { label: "Converted to bulk", hint: "of responded", value: converted, color: SEQUENTIAL[6], share: answered ? converted / answered : null },
+                {
+                  label: "Decided (Done or Cancelled)",
+                  hint: "of reached",
+                  value: decidedCount,
+                  color: SEQUENTIAL[4],
+                  share: reached.length ? decidedCount / reached.length : null,
+                },
+                { label: "Done: converted to bulk", hint: "of decided", value: converted, color: SEQUENTIAL[6], share: decidedCount ? converted / decidedCount : null },
               ]}
             />
           </div>
@@ -178,10 +189,9 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
             <DataTable
               columns={[
                 { key: "buyer", label: "Buyer" },
-                { key: "awaiting", label: "Awaiting", format: "number" },
-                { key: "responded", label: "Responded", format: "number" },
-                { key: "converted", label: "Converted", format: "number" },
-                { key: "rejected", label: "Rejected", format: "number" },
+                { key: "pending", label: "Pending", format: "number" },
+                { key: "done", label: "Done", format: "number" },
+                { key: "cancelled", label: "Cancelled", format: "number" },
                 { key: "total", label: "Total", format: "number" },
                 { key: "rate", label: "Conversion", format: "percent" },
               ]}
@@ -192,7 +202,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
           {chartRows.length ? (
             <BarChartX data={chartRows} xKey="buyer" series={SERIES} stacked horizontal height={Math.max(180, chartRows.length * 36 + 40)} />
           ) : (
-            <EmptyState className="py-10" title="No buyer responses to chart yet" description="Orders appear here once their costing sheet is done." />
+            <EmptyState className="py-10" title="Nothing at Order Confirmation yet" description="Orders appear here once their Costing Sheet is done." />
           )}
         </ChartFrame>
       </div>
@@ -247,10 +257,9 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
         <FilterTabs
           param="tab"
           options={[
-            { value: "awaiting", label: "Awaiting response", count: awaiting },
-            { value: "responded", label: "Response received", count: responded },
-            { value: "converted", label: "Converted", count: converted },
-            { value: "rejected", label: "Rejected", count: rejected },
+            { value: "pending", label: "Pending", count: pending },
+            { value: "done", label: "Done", count: converted },
+            { value: "cancelled", label: "Cancelled", count: rejected },
             { value: "all", label: "Overall", count: reached.length },
           ]}
         />
@@ -268,7 +277,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                 <Th>Merchandiser</Th>
                 <Th>Reached</Th>
                 <Th>Response window</Th>
-                <Th>Response / outcome</Th>
+                <Th>Status / details</Th>
                 {canManage && <Th align="right">Actions</Th>}
               </tr>
             </thead>
@@ -282,7 +291,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                     </Link>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <CategoryBadge category={o.category} quantity={o.quantity} />
-                      {tab === "all" && <ConversionBadge status={o.conversion.status} />}
+                      <ConversionBadge status={o.conversion.status} />
                     </div>
                   </Td>
                   <Td label="Buyer">
@@ -297,7 +306,7 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
                   <Td label="Response window">
                     <WindowCell order={o} today={today} />
                   </Td>
-                  <Td label="Response / outcome" className="max-w-[320px] max-md:col-span-2">
+                  <Td label="Status / details" className="max-w-[320px] max-md:col-span-2">
                     <Outcome order={o} />
                   </Td>
                   {canManage && (
@@ -314,10 +323,8 @@ export default async function ConversionPage({ searchParams }: { searchParams: P
           </Table>
         ) : (
           <EmptyState
-            title={reached.length ? "Nothing in this list" : "No sample order has reached order confirmation yet"}
-            description={
-              reached.length ? "Try another tab or clear the search." : "An order arrives here when its costing sheet is done and the 45-day buyer-response window starts."
-            }
+            title={reached.length ? "Nothing in this list" : "No sample order has reached Order Confirmation yet"}
+            description={reached.length ? "Try another tab or clear the search." : "An order arrives here when its Costing Sheet is done and the 45-day window starts."}
           />
         )}
       </Card>
@@ -359,14 +366,14 @@ function Outcome({ order: o }: { order: OrderView }) {
   if (c.status === "converted")
     return (
       <span className="text-[13px] text-ink-700">
-        PO <b className="font-mono">{c.poNumber || "—"}</b>
+        Converted · PO <b className="font-mono">{c.poNumber || "—"}</b>
         {c.poQty ? <span className="text-ink-500"> · {formatNumber(c.poQty)} pcs</span> : null}
       </span>
     );
   if (c.status === "rejected")
     return (
       <p className="line-clamp-2 text-[12.5px] text-rose-800" title={c.reason}>
-        {c.reason || "Rejected"}
+        Not converted{c.reason ? `: ${c.reason}` : ""}
       </p>
     );
   if (c.response)
@@ -375,10 +382,10 @@ function Outcome({ order: o }: { order: OrderView }) {
         <p className="line-clamp-2 text-[12.5px] text-ink-700" title={c.response}>
           {c.response}
         </p>
-        {c.respondedAt && <p className="mt-0.5 text-[11px] text-ink-400">{formatDate(c.respondedAt)}</p>}
+        {c.respondedAt && <p className="mt-0.5 text-[11px] text-ink-400">Updated {formatDate(c.respondedAt)}</p>}
       </div>
     );
-  return <span className="text-[12px] text-ink-400">No response yet</span>;
+  return <span className="text-[12px] text-ink-400">No update yet</span>;
 }
 
 /** Delay on the Order Confirmation stage (extends the window) once it is overdue. */

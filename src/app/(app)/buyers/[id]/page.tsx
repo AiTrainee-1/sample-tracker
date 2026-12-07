@@ -70,9 +70,15 @@ export default async function BuyerPage({ params }: { params: Promise<{ id: stri
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label="Sample orders" value={stats.total} icon="Shirt" tone="blue" />
-        <StatTile label="Still pending" value={stats.pending} hint={stats.overdue ? `${stats.overdue} overdue stages` : "on plan"} icon="Clock" tone={stats.overdue ? "rose" : "amber"} />
-        <StatTile label="Converted to bulk" value={stats.converted} icon="BadgeCheck" tone="emerald" />
-        <StatTile label="Rejected" value={stats.rejected} icon="XCircle" tone="slate" />
+        <StatTile
+          label="Still pending"
+          value={stats.pending}
+          hint={stats.overdue ? `${stats.overdue} overdue stages` : "on plan"}
+          icon="Clock"
+          tone={stats.overdue ? "rose" : "amber"}
+        />
+        <StatTile label="Bulk done" value={stats.converted} hint="converted to bulk" icon="BadgeCheck" tone="emerald" />
+        <StatTile label="Bulk cancelled" value={stats.rejected} hint="not converted" icon="XCircle" tone="rose" />
         <StatTile label="Conversion rate" value={stats.rate === null ? "—" : formatPercent(stats.rate)} hint="of decided orders" icon="TrendingUp" tone="violet" />
       </div>
 
@@ -90,7 +96,15 @@ export default async function BuyerPage({ params }: { params: Promise<{ id: stri
           <h2 className="mb-4 text-[15px] font-bold text-ink-900">Contact</h2>
           <dl className="grid gap-3.5">
             <KeyValue label="Contact person">{buyer.contactPerson || "—"}</KeyValue>
-            <KeyValue label="Email">{buyer.email ? <a href={`mailto:${buyer.email}`} className="text-brand hover:underline">{buyer.email}</a> : "—"}</KeyValue>
+            <KeyValue label="Email">
+              {buyer.email ? (
+                <a href={`mailto:${buyer.email}`} className="text-brand hover:underline">
+                  {buyer.email}
+                </a>
+              ) : (
+                "—"
+              )}
+            </KeyValue>
             <KeyValue label="Phone">{buyer.phone || "—"}</KeyValue>
             <KeyValue label="Country">{buyer.country || "—"}</KeyValue>
             <KeyValue label="Currency">{buyer.currency}</KeyValue>
