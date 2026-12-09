@@ -31,6 +31,7 @@ import { hashPassword } from "@/lib/server/auth";
 import { factoryInstant } from "@/lib/server/factory-time";
 import { deleteFiles } from "@/lib/server/files";
 import { nextOrderCode, refreshOrder } from "@/lib/server/orders";
+import { repairUserIndexes } from "@/lib/server/user-indexes";
 import { defaultStageConfig, isLeaf, normalizeStages, removeStage, type StageConfig } from "@/lib/stages";
 
 /** One shared password for every demo account (shown on the admin page while demo data exists). */
@@ -110,13 +111,17 @@ export async function removeDemoData(): Promise<DemoCounts> {
   await connectDB();
   const q = { isDemo: true };
   const [demoUsers, demoOrders] = await Promise.all([
-    User.find({ ...q, isSystemAdmin: { $ne: true } }).select("_id").lean(),
+    User.find({ ...q, isSystemAdmin: { $ne: true } })
+      .select("_id")
+      .lean(),
     SampleOrder.find(q).select("_id techPack stages.files").lean(),
   ]);
   const userIds = demoUsers.map((u) => u._id);
   const orderIds = demoOrders.map((o) => o._id);
 
-  const rooms = await Conversation.find({ $or: [q, { kind: "direct", members: { $in: userIds } }] }).select("_id").lean();
+  const rooms = await Conversation.find({ $or: [q, { kind: "direct", members: { $in: userIds } }] })
+    .select("_id")
+    .lean();
   const roomIds = rooms.map((r) => r._id);
   const messageFilter = { $or: [q, { sender: { $in: userIds } }, { conversation: { $in: roomIds } }] };
   const doomedMessages = await Message.find(messageFilter).select("attachments").lean();
@@ -133,15 +138,8 @@ export async function removeDemoData(): Promise<DemoCounts> {
     EmailLog.deleteMany({ $or: [q, { order: { $in: orderIds } }, { toUser: { $in: userIds } }] }),
     Activity.deleteMany({ $or: [q, { order: { $in: orderIds } }, { actor: { $in: userIds } }] }),
   ]);
-  await Promise.all([
-    Conversation.deleteMany({ _id: { $in: roomIds } }),
-    ChatRead.deleteMany({ $or: [{ user: { $in: userIds } }, { conversation: { $in: roomIds } }] }),
-  ]);
-  const [orders, buyers, users] = await Promise.all([
-    SampleOrder.deleteMany(q),
-    Buyer.deleteMany(q),
-    User.deleteMany({ ...q, isSystemAdmin: { $ne: true } }),
-  ]);
+  await Promise.all([Conversation.deleteMany({ _id: { $in: roomIds } }), ChatRead.deleteMany({ $or: [{ user: { $in: userIds } }, { conversation: { $in: roomIds } }] })]);
+  const [orders, buyers, users] = await Promise.all([SampleOrder.deleteMany(q), Buyer.deleteMany(q), User.deleteMany({ ...q, isSystemAdmin: { $ne: true } })]);
 
   let legacy = 0;
   const db = mongoose.connection.db;
@@ -170,7 +168,12 @@ async function refreshTeamRoom() {
   if (last)
     await Conversation.updateOne(
       { _id: room._id },
-      { $set: { lastMessageAt: last.createdAt, lastMessagePreview: messagePreview({ text: last.text, attachments: last.attachments ?? [], deleted: !!last.deletedAt }).slice(0, 140) } },
+      {
+        $set: {
+          lastMessageAt: last.createdAt,
+          lastMessagePreview: messagePreview({ text: last.text, attachments: last.attachments ?? [], deleted: !!last.deletedAt }).slice(0, 140),
+        },
+      },
     );
   else await Conversation.updateOne({ _id: room._id }, { $unset: { lastMessageAt: 1, lastMessagePreview: 1 } });
 }
@@ -367,7 +370,22 @@ const DEMO_BUYERS: BuyerFixture[] = [
   },
 ];
 
-const COLOURS = ["Navy", "Heather Grey", "Optic White", "Black", "Sage Green", "Dusty Rose", "Ecru", "Cobalt Blue", "Burgundy", "Mustard", "Charcoal", "Sky Blue", "Coral", "Olive"];
+const COLOURS = [
+  "Navy",
+  "Heather Grey",
+  "Optic White",
+  "Black",
+  "Sage Green",
+  "Dusty Rose",
+  "Ecru",
+  "Cobalt Blue",
+  "Burgundy",
+  "Mustard",
+  "Charcoal",
+  "Sky Blue",
+  "Coral",
+  "Olive",
+];
 
 /** Factory-floor reasons, by stage. */
 const DELAY_REASONS: Record<string, string[]> = {
@@ -529,7 +547,19 @@ function simulate(ctx: Ctx, o: ISampleOrder, p: Plan, merch: Person, buyerId: Ty
   const events: Date[] = [];
   const byKey = new Map(o.stages.map((s) => [s.key, s]));
   const log = (at: Date, action: string, message: string, stageKey?: string, kind: IActivity["kind"] = "stage") =>
-    ctx.activity.push({ kind, action, message, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, stageKey, buyer: buyerId, isDemo: true, createdAt: at });
+    ctx.activity.push({
+      kind,
+      action,
+      message,
+      actor: merch.id,
+      actorName: merch.name,
+      actorRole: merch.role,
+      order: o._id,
+      stageKey,
+      buyer: buyerId,
+      isDemo: true,
+      createdAt: at,
+    });
   const remark = (st: IOrderStage, day: Date, text: string) => {
     const at = stamp(ctx, day);
     st.remarks.push({ _id: new Types.ObjectId(), text, at, by: merch.id, byName: merch.name });
@@ -618,7 +648,18 @@ function decide(ctx: Ctx, o: ISampleOrder, p: Plan, merch: Person, buyer: { id: 
   let outcome: Outcome = p.forceOutcome ?? OUTCOMES[slot.n++ % OUTCOMES.length]!;
   if (span < 4 && !p.forceOutcome) outcome = "awaiting";
   const log = (at: Date, action: string, message: string) =>
-    ctx.activity.push({ kind: "conversion", action, message, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, buyer: buyer.id, isDemo: true, createdAt: at });
+    ctx.activity.push({
+      kind: "conversion",
+      action,
+      message,
+      actor: merch.id,
+      actorName: merch.name,
+      actorRole: merch.role,
+      order: o._id,
+      buyer: buyer.id,
+      isDemo: true,
+      createdAt: at,
+    });
 
   if (outcome === "converted" || outcome === "rejected") {
     const decided = addDays(reached, rng.int(Math.min(4, span), Math.max(4, Math.min(span, 30))));
@@ -696,6 +737,7 @@ async function releaseLock() {
  */
 export async function loadDemoData(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<DemoLoadResult> {
   await connectDB();
+  await repairUserIndexes(); // demo accounts have no email
   if (totalDemo(await demoCounts()) > 0) return { ok: false, message: "Demo data is already loaded. Remove it first to load a fresh copy." };
   if (!(await acquireLock())) return { ok: false, message: "Demo data is already being loaded. Please wait a moment." };
 
@@ -718,7 +760,13 @@ async function build(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<
   const ctx: Ctx = { rng, today, now, activity: [] };
 
   /* ------------------------------------------------------------ users */
-  const taken = new Set((await User.find({ username: { $in: DEMO_USERS.map((u) => u.username) } }).select("username").lean()).map((u) => u.username));
+  const taken = new Set(
+    (
+      await User.find({ username: { $in: DEMO_USERS.map((u) => u.username) } })
+        .select("username")
+        .lean()
+    ).map((u) => u.username),
+  );
   const passwordHash = await hashPassword(DEMO_PASSWORD);
   const people = {} as Record<DemoUserKey, Person>;
   const userDocs = DEMO_USERS.map((u, i) => {
@@ -909,7 +957,19 @@ async function build(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<
         target.remarks.push({ _id: new Types.ObjectId(), text, at, by: merch.id, byName: merch.name });
         touch(target, merch, at);
         events.push(at);
-        ctx.activity.push({ kind: "stage", action: "remark", message: `${o.code} · ${target.name}: ${text}`, actor: merch.id, actorName: merch.name, actorRole: merch.role, order: o._id, stageKey: target.key, buyer: b.id, isDemo: true, createdAt: at });
+        ctx.activity.push({
+          kind: "stage",
+          action: "remark",
+          message: `${o.code} · ${target.name}: ${text}`,
+          actor: merch.id,
+          actorName: merch.name,
+          actorRole: merch.role,
+          order: o._id,
+          stageKey: target.key,
+          buyer: b.id,
+          isDemo: true,
+          createdAt: at,
+        });
       }
     }
     o.lastActivityAt = maxDate(events);
@@ -1073,7 +1133,8 @@ async function build(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<
       .filter((o) => !o.cancelled && o.conversion.status === "not_reached")
       .flatMap((o) => o.stages.filter((s) => s.delays.length && s !== silent?.s).map((s) => ({ o, s, days: s.delays.reduce((n, d) => n + d.days, 0) })))
       .sort((a, b) => b.days - a.days)[0];
-    if (slipped) questions.push({ o: slipped.o, s: slipped.s, body: "Why did this stage take longer than planned? Please share what we can do differently on the next order.", day: -2 });
+    if (slipped)
+      questions.push({ o: slipped.o, s: slipped.s, body: "Why did this stage take longer than planned? Please share what we can do differently on the next order.", day: -2 });
   }
   const emailDocs = questions.map((q) => {
     const merch = Object.values(people).find((p) => String(p.id) === String(q.o.merchandiser))!;
@@ -1128,7 +1189,15 @@ async function build(actor: Pick<CurrentUser, "id" | "name" | "role">): Promise<
   await User.insertMany(userDocs);
   await Buyer.insertMany(buyerDocs);
   await SampleOrder.insertMany(orders);
-  await Conversation.create({ _id: dmId, key: dmKey, kind: "direct", members: [md.id, merch1.id], lastMessageAt: dmDocs.at(-1)!.createdAt, lastMessagePreview: dmDocs.at(-1)!.text.slice(0, 140), isDemo: true });
+  await Conversation.create({
+    _id: dmId,
+    key: dmKey,
+    kind: "direct",
+    members: [md.id, merch1.id],
+    lastMessageAt: dmDocs.at(-1)!.createdAt,
+    lastMessagePreview: dmDocs.at(-1)!.text.slice(0, 140),
+    isDemo: true,
+  });
   await Message.insertMany([...messageDocs, ...dmDocs]);
   await Conversation.updateOne(
     { _id: room._id, $or: [{ lastMessageAt: null }, { lastMessageAt: { $lt: lastTeam.createdAt } }] },

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/user";
 import { isRole, type Role } from "@/lib/roles";
+import { repairUserIndexes } from "@/lib/server/user-indexes";
 
 /** Compares two secrets in constant time (hashing first equalises the lengths). */
 function safeEqual(a: string, b: string): boolean {
@@ -29,6 +30,7 @@ export async function ensureSystemAdmin() {
   const admin = envAdmin();
   if (!admin) return null;
   await connectDB();
+  await repairUserIndexes();
   // An older env admin (ADMIN_USERNAME changed) loses the flag; it has no stored password, so it cannot sign in.
   await User.updateMany({ isSystemAdmin: true, username: { $ne: admin.username } }, { $set: { isSystemAdmin: false, active: false } });
   return User.findOneAndUpdate(

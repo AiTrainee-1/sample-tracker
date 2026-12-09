@@ -8,6 +8,7 @@ import { User } from "@/lib/models/user";
 import { ROLE_INFO } from "@/lib/roles";
 import { envAdmin, hashPassword } from "@/lib/server/auth";
 import { logActivity, touch } from "@/lib/server/core";
+import { duplicateKeyField, duplicateMessage, repairUserIndexes } from "@/lib/server/user-indexes";
 import { loadDemoData, removeDemoData, totalDemo } from "@/lib/server/demo";
 import { fieldErrors, formValues, isObjectId, userCreateSchema, userUpdateSchema, type FormState } from "@/lib/validations";
 
@@ -32,10 +33,20 @@ export async function createUser(_prev: FormState, formData: FormData): Promise<
     return { errors: { username: ["This username is reserved for the administrator"] }, values: formValues(formData) };
   }
   await connectDB();
+  await repairUserIndexes();
   if (await User.exists({ username: data.username })) {
     return { errors: { username: ["This username is already taken"] }, values: formValues(formData) };
   }
-  const user = await User.create({ ...data, passwordHash: await hashPassword(password), active: true, isSystemAdmin: false });
+  let user;
+  try {
+    user = await User.create({ ...data, passwordHash: await hashPassword(password), active: true, isSystemAdmin: false });
+  } catch (error) {
+    // A unique index rejected the account (e.g. a username taken a moment ago): say which field, never crash the page.
+    const field = duplicateKeyField(error);
+    if (!field) throw error;
+    const key = field === "username" || field === "email" || field === "phone" ? field : null;
+    return key ? { errors: { [key]: [duplicateMessage(field)] }, values: formValues(formData) } : { message: duplicateMessage(field), values: formValues(formData) };
+  }
   await logActivity(admin, { kind: "user", action: "create", message: `Created ${ROLE_INFO[user.role].label} account ${user.username}` });
   touch();
   return { ok: true, message: `${user.name} can now sign in as ${user.username}` };
@@ -48,6 +59,7 @@ export async function updateUser(id: string, _prev: FormState, formData: FormDat
   if (!parsed.success) return { errors: fieldErrors(parsed.error), values: formValues(formData) };
 
   await connectDB();
+  await repairUserIndexes();
   const user = await User.findById(id);
   if (!user) return { message: "User not found" };
   if (user.isSystemAdmin || user.role === "admin") return { message: "The administrator account is managed through the server environment (.env)." };
@@ -59,7 +71,14 @@ export async function updateUser(id: string, _prev: FormState, formData: FormDat
   user.phone = phone;
   user.email = email;
   if (password) user.passwordHash = await hashPassword(password);
-  await user.save();
+  try {
+    await user.save();
+  } catch (error) {
+    const field = duplicateKeyField(error);
+    if (!field) throw error;
+    const key = field === "email" || field === "phone" ? field : null;
+    return key ? { errors: { [key]: [duplicateMessage(field)] }, values: formValues(formData) } : { message: duplicateMessage(field), values: formValues(formData) };
+  }
 
   const changes = [roleChanged ? `now ${ROLE_INFO[role].label}` : null, password ? "password reset" : null].filter(Boolean);
   await logActivity(admin, {
