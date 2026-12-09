@@ -25,14 +25,17 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
   const users = all.filter((u) => !u.isSystemAdmin && u.role !== "admin");
 
   const roleTab = firstParam(sp.role) ?? "all";
-  const status = firstParam(sp.status) ?? "active";
+  // Everyone by default: a switched-off account is still an account (dimmed, with its badge), not a hidden one.
+  const status = firstParam(sp.status) ?? "all";
   const q = (firstParam(sp.q) ?? "").trim().toLowerCase();
-  const shown = users.filter(
-    (u) =>
-      (roleTab === "all" || u.role === roleTab) &&
-      (status === "all" || (status === "inactive" ? !u.active : u.active)) &&
-      (!q || u.name.toLowerCase().includes(q) || u.username.includes(q) || u.email.toLowerCase().includes(q)),
-  );
+  const inRole = users.filter((u) => roleTab === "all" || u.role === roleTab);
+  const shown = inRole
+    .filter(
+      (u) =>
+        (status === "all" || (status === "inactive" ? !u.active : u.active)) &&
+        (!q || u.name.toLowerCase().includes(q) || u.username.includes(q) || u.email.toLowerCase().includes(q)),
+    )
+    .sort((a, b) => Number(b.active) - Number(a.active)); // active first, switched off after (stable within each)
   const activeIn = (role: string) => users.filter((u) => u.role === role && u.active).length;
   const inactive = users.filter((u) => !u.active).length;
 
@@ -68,7 +71,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
           <StatTile label="MD accounts" value={activeIn("md")} hint="monitor dashboards and the TNA sheet" icon="LayoutDashboard" tone="violet" />
         </StaggerItem>
         <StaggerItem>
-          <StatTile label="Access switched off" value={inactive} hint="cannot sign in" icon="Ban" tone="slate" />
+          <StatTile label="Access switched off" value={inactive} hint="cannot sign in · Restore to let them back" icon="Ban" tone="slate" href="/admin?status=inactive" />
         </StaggerItem>
       </Stagger>
 
@@ -83,9 +86,9 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
         <FilterTabs
           param="status"
           options={[
-            { value: "active", label: "Active" },
-            { value: "inactive", label: "Switched off" },
-            { value: "all", label: "All" },
+            { value: "all", label: "All", count: inRole.length },
+            { value: "active", label: "Active", count: inRole.filter((u) => u.active).length },
+            { value: "inactive", label: "Switched off", count: inRole.filter((u) => !u.active).length },
           ]}
         />
         <SearchInput placeholder="Name, username or email" className="sm:ml-auto sm:w-72" />
