@@ -43,6 +43,18 @@ export const ROLE_INFO: Record<Role, RoleInfo> = {
   },
 };
 
+/**
+ * Accounts saved by the first version of the app can still carry a role that no longer exists
+ * (sample_manager, pattern_master, ...). They have no portal and cannot sign in until the
+ * administrator gives them one, but pages that list users must not break on them.
+ */
+const NO_PORTAL: RoleInfo = { label: "No portal", description: "Role from an earlier version of the app.", home: "/login", tone: "amber", portal: "No portal" };
+
+/** Display info for any stored role, including old ones (see NO_PORTAL). */
+export function roleInfo(role: unknown): RoleInfo {
+  return isRole(role) ? ROLE_INFO[role] : NO_PORTAL;
+}
+
 export const PERMISSIONS = {
   /** Admin: MD and merchandiser accounts. */
   manageUsers: ["admin"],

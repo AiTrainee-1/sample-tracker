@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/user";
-import type { Role } from "@/lib/roles";
+import { isRole, type Role } from "@/lib/roles";
 
 /** Compares two secrets in constant time (hashing first equalises the lengths). */
 function safeEqual(a: string, b: string): boolean {
@@ -45,9 +45,7 @@ function getDummyHash(): string {
   return (dummyHash ??= bcrypt.hashSync("timing-equaliser", 10));
 }
 
-export type AuthResult =
-  | { ok: true; user: { id: string; name: string; role: Role } }
-  | { ok: false; reason: "invalid" | "disabled" | "misconfigured" };
+export type AuthResult = { ok: true; user: { id: string; name: string; role: Role } } | { ok: false; reason: "invalid" | "disabled" | "misconfigured" | "no_portal" };
 
 export async function authenticate(username: string, password: string): Promise<AuthResult> {
   const login = username.trim().toLowerCase();
@@ -70,6 +68,8 @@ export async function authenticate(username: string, password: string): Promise<
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) return { ok: false, reason: "invalid" };
   if (!user.active) return { ok: false, reason: "disabled" };
+  // A role from the first version of the app (sample_manager, pattern_master, ...): no portal yet.
+  if (!isRole(user.role)) return { ok: false, reason: "no_portal" };
 
   user.lastLoginAt = new Date();
   await user.save();

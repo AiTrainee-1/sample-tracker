@@ -26,9 +26,11 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
     const message =
       result.reason === "disabled"
         ? "This account has been disabled. Please contact the administrator."
-        : result.reason === "misconfigured"
-          ? "The administrator account is not configured on the server."
-          : "Incorrect username or password.";
+        : result.reason === "no_portal"
+          ? "This account has no portal yet. Ask the administrator to set it to Merchandiser or MD."
+          : result.reason === "misconfigured"
+            ? "The administrator account is not configured on the server."
+            : "Incorrect username or password.";
     return { message, values };
   }
 

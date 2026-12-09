@@ -9,7 +9,7 @@ import { Reveal, Stagger, StaggerItem } from "@/components/ui/motion";
 import { Avatar, Badge, Card, EmptyState, IconTile, PageHeader, StatTile, Table, Td, Th, buttonStyles, trHover } from "@/components/ui/primitives";
 import { requirePermission } from "@/lib/dal";
 import { cn, timeAgo } from "@/lib/format";
-import { MANAGED_ROLES, ROLE_INFO } from "@/lib/roles";
+import { isRole, MANAGED_ROLES, roleInfo } from "@/lib/roles";
 import { getNow, listUsers } from "@/lib/server/data";
 import { demoCounts, listDemoAccounts } from "@/lib/server/demo";
 import { firstParam } from "@/lib/validations";
@@ -113,7 +113,9 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
               </thead>
               <tbody>
                 {shown.map((u) => {
-                  const info = ROLE_INFO[u.role];
+                  // Accounts from the first version of the app may carry a role that no longer exists.
+                  const info = roleInfo(u.role);
+                  const noPortal = !isRole(u.role);
                   return (
                     <tr key={u.id} className={cn(trHover, !u.active && "opacity-60")}>
                       <Td>
@@ -132,6 +134,11 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
                         <Badge tone={info.tone} dot>
                           {info.portal}
                         </Badge>
+                        {noPortal && (
+                          <p className="mt-1 max-w-[220px] text-[11px] leading-snug text-ink-500">
+                            Old role <span className="font-mono">{String(u.role)}</span>. Edit to give them the Merchandiser or MD portal.
+                          </p>
+                        )}
                       </Td>
                       <Td label="Contact" className="hidden text-xs text-ink-600 lg:table-cell">
                         {u.phone || u.email ? (

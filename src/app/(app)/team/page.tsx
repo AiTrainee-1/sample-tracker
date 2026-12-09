@@ -5,7 +5,7 @@ import { Avatar, Badge, Card, EmptyState, PageHeader, StatTile } from "@/compone
 import { requirePermission } from "@/lib/dal";
 import { STALE_ORDER_DAYS } from "@/lib/domain";
 import { cn, formatDateTime, timeAgo } from "@/lib/format";
-import { ROLE_INFO, type Role } from "@/lib/roles";
+import { ROLE_INFO, roleInfo, type Role } from "@/lib/roles";
 import { getNow, listUsers } from "@/lib/server/data";
 import { loadOrders } from "@/lib/server/orders";
 import type { OrderView, UserView } from "@/lib/types";
@@ -91,7 +91,7 @@ export default async function TeamPage() {
 }
 
 function UserCard({ user: u, work, now }: { user: UserView; work: Workload | null | undefined; now: number }) {
-  const info = ROLE_INFO[u.role];
+  const info = roleInfo(u.role);
   return (
     <Card className={cn("flex flex-col p-5", !u.active && "opacity-70")}>
       <div className="flex items-start gap-3">
